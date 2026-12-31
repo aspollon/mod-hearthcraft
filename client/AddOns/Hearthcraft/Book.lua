@@ -3,11 +3,11 @@
 local H = Hearthcraft
 H.recipes = {}
 local recipes, coming, open = H.recipes, nil, {}
-local ROWS, HEIGHT = 21, 22
+local ROWS, HEIGHT = 22, 22
 
 local b = CreateFrame("Frame", "HearthcraftBook", H.frame)
-b:SetSize(370, 970 * H.scale - 20)
-b:SetPoint("TOPLEFT", H.frame, "TOPRIGHT", -4, -34)
+b:SetSize(370, 550)            -- as large as the Book of Embers: the two belong on one shelf
+b:SetPoint("TOPLEFT", H.frame, "TOPRIGHT", -4, -30)
 b:EnableMouse(true)
 b:SetBackdrop({ bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark", edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Gold-Border",
   tile = true, tileSize = 32, edgeSize = 24, insets = { left = 6, right = 6, top = 6, bottom = 6 } })
@@ -100,13 +100,6 @@ local function More(r, parent)
   return "+ " .. table.concat(out, " + ")
 end
 
--- how often the bags allow it
-local function Can(r)
-  local n = 999
-  for _, x in ipairs(r.parts) do n = math.min(n, math.floor(GetItemCount(x.id) / x.count)) end
-  return n
-end
-
 local COLOR = { "|cffffffff", "|cff4be36a", "|cffc77dff" }
 local rows = {}
 local function Draw()
@@ -120,12 +113,10 @@ local function Draw()
       row.icon:ClearAllPoints()
       row.icon:SetPoint("LEFT", x, 0)
       if l.recipe then
-        local r, can = l.recipe, Can(l.recipe)
+        local r = l.recipe
         row.icon:SetTexture(GetItemIcon(r.entry) or "Interface\\Icons\\INV_Misc_QuestionMark")
-        row.icon:SetVertexColor(can > 0 and 1 or 0.45, can > 0 and 1 or 0.45, can > 0 and 1 or 0.45)
-        row.text:SetText((can > 0 and (COLOR[r.best] or COLOR[1]) or "|cff9a8a78") .. r.name .. "|r" .. (can > 0 and " [" .. can .. "]" or "") .. " |cffd8c39a" .. (l.parent and More(r, l.parent) or r.text) .. "|r")
+        row.text:SetText((COLOR[r.best] or COLOR[1]) .. r.name .. "|r |cffd8c39a" .. (l.parent and More(r, l.parent) or r.text) .. "|r")
       else
-        row.icon:SetVertexColor(1, 1, 1)
         row.icon:SetTexture(l.shut and "Interface\\Buttons\\UI-PlusButton-Up" or "Interface\\Buttons\\UI-MinusButton-Up")
         row.text:SetText("|cffffdf8e" .. l.label .. "|r")
       end
@@ -215,6 +206,22 @@ function H.on.READY()
   if H.frame:IsShown() then H.Redraw() end
 end
 function H.ToggleBook() if b:IsShown() then b:Hide() else b:Show() Fresh() end PlaySound("igSpellBookOpen") end
-b:RegisterEvent("BAG_UPDATE")
-b:SetScript("OnEvent", function() if b:IsShown() then Draw() end end)
+
+-- the same book in the window as at the reliquary, and the same question mark
+local tab = CreateFrame("Button", nil, H.layer[6])
+tab:SetSize(34, 34)
+H.At(tab, 692, 779)
+tab:SetNormalTexture("Interface\\Icons\\INV_Misc_Book_09")
+tab:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
+tab:SetScript("OnClick", H.ToggleBook)
+tab:SetScript("OnEnter", function(self) GameTooltip:SetOwner(self, "ANCHOR_RIGHT") GameTooltip:AddLine("Cookbook") GameTooltip:AddLine("Every dish you can cook.", 1, 1, 1) GameTooltip:Show() end)
+tab:SetScript("OnLeave", function() GameTooltip:Hide() end)
+local ask = CreateFrame("Button", nil, H.layer[6])
+ask:SetSize(24, 24)
+H.At(ask, 122, 779)
+ask:SetNormalTexture("Interface\\GossipFrame\\ActiveQuestIcon")
+ask:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
+ask:SetScript("OnClick", function() SlashCmdList.HEARTHCRAFT("help") end)
+ask:SetScript("OnEnter", function(self) GameTooltip:SetOwner(self, "ANCHOR_RIGHT") GameTooltip:AddLine("How does this work?") GameTooltip:AddLine("Explains the next round step by step.", 1, 1, 1) GameTooltip:Show() end)
+ask:SetScript("OnLeave", function() GameTooltip:Hide() end)
 H.Lines = function() Build() return lines end   -- for the tests

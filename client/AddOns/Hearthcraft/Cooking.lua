@@ -161,10 +161,8 @@ local many = Text(H.tray, 18, 1, 1, 1)
 many:SetPoint("CENTER", H.tray, "BOTTOMLEFT", 71, 28)
 local why = H.tray:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 why:SetPoint("LEFT", H.tray, "BOTTOMLEFT", 180, 28)
-why:SetWidth(150)
+why:SetWidth(240)
 why:SetJustifyH("LEFT")
-local book = Small("Cookbook", 334, 100)
-book:SetScript("OnClick", function() H.ToggleBook() end)
 local function Change(n) S.n = Clamp(n, 1, max(1, Most())) Redraw() end
 less:SetScript("OnClick", function() Change(S.n - (IsShiftKeyDown() and 5 or 1)) end)
 more:SetScript("OnClick", function() Change(S.n + (IsShiftKeyDown() and 5 or 1)) end)
@@ -488,7 +486,7 @@ function Redraw()
       b:Hide()
     end
   end
-  for _, x in ipairs({ less, more, most, many, why, book }) do if mix then x:Show() else x:Hide() end end
+  for _, x in ipairs({ less, more, most, many, why }) do if mix then x:Show() else x:Hide() end end
   for i, b in ipairs(bars) do if mode == "done" and S.score then b:Show() b:SetValue(S.score[i]) else b:Hide() end end
   H.title:SetText(mode == "done" and WORD[S.grade] or "Cooking")
   if mix then
