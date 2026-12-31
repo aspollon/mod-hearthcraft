@@ -34,12 +34,24 @@ local function Match()
   return H.recipes[table.concat(s, "+")]
 end
 
+-- a dish counts as itself however well it was cooked; the realm says which are the same (KIN)
+local kin, asked = {}, {}
+local function Own(id) return id >= 4940000 and id <= 4949999 end
+local function Base(id) if Own(id) then return kin[id] end return id end
+local function Count(id)
+  local n = GetItemCount(id)
+  for x, base in pairs(kin) do if base == id and x ~= id then n = n + GetItemCount(x) end end
+  return n
+end
+H.Count = Count
+local function Fits(id) return id and id > 0 and (H.things[id] or Own(id)) end
+
 local function Used(id) local n = 0 for _, x in ipairs(S.pot) do if x == id then n = n + 1 end end return n end
 local function Most()
   local r = S.dish
   if not r then return 1 end
   local n = H.portions
-  for _, p in ipairs(r.parts) do n = min(n, floor(GetItemCount(p.id) / p.count)) end
+  for _, p in ipairs(r.parts) do n = min(n, floor(Count(p.id) / p.count)) end
   return n
 end
 local function Seconds() return H.base + H.perThing * #S.pot + H.perPortion * (S.n - 1) end
@@ -80,9 +92,10 @@ end
 
 local function LayIn(id)
   if S.mode ~= "mix" then return end
-  if not H.things[id] then UIErrorsFrame:AddMessage("No cook would put that into a pot.", 1, 0.5, 0.3) return end
+  id = Base(id) or 0
+  if not Fits(id) then UIErrorsFrame:AddMessage("No cook would put that into a pot.", 1, 0.5, 0.3) return end
   if #S.pot >= 4 then UIErrorsFrame:AddMessage("All four places are taken.", 1, 0.5, 0.3) return end
-  if Used(id) >= GetItemCount(id) then UIErrorsFrame:AddMessage("You have no more of that.", 1, 0.5, 0.3) return end
+  if Used(id) >= Count(id) then UIErrorsFrame:AddMessage("You have no more of that.", 1, 0.5, 0.3) return end
   tinsert(S.pot, id)
   S.dish, S.n, S.word = Match(), 1, nil
   PlaySound("igMainMenuOptionCheckBoxOn")
@@ -134,14 +147,17 @@ shelf:SetScript("OnMouseWheel", function(_, d) bagFrom = Clamp(bagFrom - d, 0, m
 
 local function Bags()
   wipe(bagList)
-  local seen = {}
+  local seen, ask = {}, {}
   for b = 0, 4 do
     for s = 1, GetContainerNumSlots(b) or 0 do
       local link = GetContainerItemLink(b, s)
       local id = link and tonumber(link:match("item:(%d+)"))
-      if id and H.things[id] and not seen[id] then seen[id] = true tinsert(bagList, id) end
+      if id and Own(id) and not kin[id] and not asked[id] and #ask < 15 then asked[id] = true tinsert(ask, id) end
+      id = id and Base(id)
+      if Fits(id) and not seen[id] then seen[id] = true tinsert(bagList, id) end
     end
   end
+  if #ask > 0 then H.Ask("KIN " .. table.concat(ask, " ")) end
   bagFrom = Clamp(bagFrom, 0, max(0, #bagList - 11))
 end
 
@@ -403,6 +419,11 @@ local function Serve()
 end
 H.Serve = Serve
 
+function H.on.KIN(list)
+  for id, base in list:gmatch("(%d+):(%d+)") do kin[tonumber(id)] = tonumber(base) end
+  if f:IsShown() and S.mode == "mix" then Redraw() end
+end
+
 function H.on.WAIT() if S.mode == "wait" then H.Say("It still simmers...", "Nobody has a name for this dish yet.") end end
 
 function H.on.FAIL(why)
@@ -479,7 +500,7 @@ function Redraw()
     b.id = id
     if id and mix then
       b.icon:SetTexture(GetItemIcon(id))
-      b.count:SetText(GetItemCount(id))
+      b.count:SetText(Count(id))
       b.icon:SetAlpha(Used(id) > 0 and 0.55 or 1)
       b:Show()
     else
@@ -500,7 +521,7 @@ function Redraw()
     Go(mode == "ask" and "..." or "Light the fire", fine)
     if S.word then H.Say(S.trouble and "|cffff9070" .. S.word .. "|r" or S.word, S.trouble and "" or "One after another they go in. Click a place to take something out.")
     elseif H.skilled == false then H.Say("You have never learned to cook.", "A cooking trainer in any city will show you.")
-    elseif #bagList == 0 then H.Say("No ingredients in your bags.", "Meat, eggs, fish, spices: whatever a cooking recipe asks for.")
+    elseif #bagList == 0 then H.Say("No ingredients in your bags.", "Meat, eggs, fish, spices, and dishes somebody cooked before.")
     elseif #S.pot == 0 then H.Say("What goes in the pot tonight?", "Choose ingredients below, or a recipe from your cookbook.")
     elseif S.dish then H.Say(S.dish.name, "One after another they go in. Click a place to take something out.")
     elseif #S.pot == 1 then H.Say("Nobody taught you a dish of only that.", "One to three more, and it may become something new.")

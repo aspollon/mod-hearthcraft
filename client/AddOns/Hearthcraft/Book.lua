@@ -47,12 +47,49 @@ local function Within(a, c)
 end
 
 local lines = {}
+-- a list of recipes as branches: the shorter first, each below the longest one it grew out of; and below a dish
+-- whatever it went into itself
+local function Hang(list, depth, above, grown)
+  table.sort(list, function(x, y) if #x.parts ~= #y.parts then return #x.parts < #y.parts end return x.name < y.name end)
+  local children, roots = {}, {}
+  for i, r in ipairs(list) do
+    local parent
+    for k = i - 1, 1, -1 do if Within(list[k].parts, r.parts) then parent = list[k] break end end
+    if parent then children[parent] = children[parent] or {} tinsert(children[parent], r) else roots[#roots + 1] = r end
+  end
+  local function Add(r, d, parent)
+    lines[#lines + 1] = { depth = math.min(d, 9), recipe = r, parent = parent }
+    for _, c in ipairs(children[r] or {}) do Add(c, d + 1, r) end
+    if grown[r] then Hang(grown[r], d + 1, r, grown) end
+  end
+  for _, r in ipairs(roots) do Add(r, depth, above) end
+end
+
 local function Build()
   wipe(lines)
   local want = search:GetText():lower()
-  local tree, tops = {}, {}
+  local tree, tops, hit, made, grown = {}, {}, {}, {}, {}
   for _, r in pairs(recipes) do
-    if want == "" or r.name:lower():find(want, 1, true) or r.text:lower():find(want, 1, true) then
+    if want == "" or r.name:lower():find(want, 1, true) or r.text:lower():find(want, 1, true) then hit[r] = true end
+    if not made[r.entry] or r.key < made[r.entry].key then made[r.entry] = r end
+  end
+  -- what a finished dish went into hangs below that dish
+  for r in pairs(hit) do
+    r.from = nil
+    if not r.taught then
+      for _, x in ipairs(r.parts) do
+        local from = made[x.id]
+        if from and from ~= r and hit[from] then
+          r.from = from
+          grown[from] = grown[from] or {}
+          tinsert(grown[from], r)
+          break
+        end
+      end
+    end
+  end
+  for r in pairs(hit) do
+    if not r.from then
       local top = r.taught and "Learned from a trainer" or "Own discoveries"
       if not tree[top] then tree[top] = {} tops[#tops + 1] = top end
       tree[top][r.main] = tree[top][r.main] or {}
@@ -72,18 +109,7 @@ local function Build()
         local closed = open[key] == false and want == ""
         lines[#lines + 1] = { depth = 1, label = twig .. " |cffb09a78(" .. #list .. ")|r", key = key, shut = closed }
         if not closed then
-          table.sort(list, function(x, y) if #x.parts ~= #y.parts then return #x.parts < #y.parts end return x.name < y.name end)
-          local children, roots = {}, {}
-          for i, r in ipairs(list) do
-            local parent
-            for k = i - 1, 1, -1 do if Within(list[k].parts, r.parts) then parent = list[k] break end end
-            if parent then children[parent] = children[parent] or {} tinsert(children[parent], r) else roots[#roots + 1] = r end
-          end
-          local function Add(r, depth, parent)
-            lines[#lines + 1] = { depth = depth, recipe = r, parent = parent }
-            for _, c in ipairs(children[r] or {}) do Add(c, depth + 1, r) end
-          end
-          for _, r in ipairs(roots) do Add(r, 2) end
+          Hang(list, 2, nil, grown)
         end
       end
     end
@@ -93,7 +119,9 @@ end
 -- what a grown recipe has that the one above it has not
 local function More(r, parent)
   local left, out = {}, {}
+  if r.from == parent then left[parent.entry] = 1 else
   for _, x in ipairs(parent.parts) do left[x.id] = (left[x.id] or 0) + 1 end
+  end
   for _, x in ipairs(r.parts) do
     if (left[x.id] or 0) > 0 then left[x.id] = left[x.id] - 1 else out[#out + 1] = x.name end
   end
@@ -166,7 +194,7 @@ for i = 1, ROWS do
     GameTooltip:SetHyperlink("item:" .. r.entry)
     GameTooltip:AddLine(" ")
     for _, x in ipairs(r.parts) do
-      local have = GetItemCount(x.id)
+      local have = H.Count(x.id)
       GameTooltip:AddLine(x.count .. " x " .. x.name .. " (" .. have .. ")", have >= x.count and 0.85 or 1, have >= x.count and 0.76 or 0.4, have >= x.count and 0.6 or 0.3)
     end
     if r.best > 1 then GameTooltip:AddLine(r.best == 3 and "You have cooked it masterfully." or "You have cooked it finely.", 0.8, 0.7, 1) end

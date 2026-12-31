@@ -21,6 +21,7 @@
 #include "Bag.h"
 #include "Chat.h"
 #include "CoaChatBridge.h"
+#include "CraftLink.h"
 #include "CommandScript.h"
 #include "Config.h"
 #include "DBCStores.h"
@@ -246,7 +247,7 @@ namespace
     struct Taught { uint32 spell = 0, product = 0, count = 1; std::vector<std::pair<uint32, uint32>> need; };
     std::vector<Taught> g_taught;
     std::unordered_map<uint32, size_t> g_bySpell;
-    std::set<uint32> g_ingredients;            // whatever any cooking recipe asks for, and nothing else
+    std::set<uint32> g_ingredients;            // whatever any cooking recipe asks for, and what a cook made of it
 
     struct Meal { ItemTemplate const* item; std::string does; };
     std::vector<Meal> g_meals;                 // real food whose effect a new dish may have
@@ -319,6 +320,9 @@ namespace
                 continue;
             for (auto const& [item, count] : t.need)
                 g_ingredients.insert(item);
+            // a finished dish may go back into the pot
+            if (ItemTemplate const* made = sObjectMgr->GetItemTemplate(t.product); made->Class == ITEM_CLASS_CONSUMABLE && made->SubClass == ITEM_SUBCLASS_FOOD)
+                g_ingredients.insert(t.product);
             g_bySpell[t.spell] = g_taught.size();
             g_taught.push_back(std::move(t));
         }
@@ -466,6 +470,100 @@ namespace
 
     // ---- a round at the fire ----------------------------------------------------------------------------------------
 
+    // ---- dishes as ingredients ---------------------------------------------------------------------------------------
+
+    // A dish counts as itself however well it was cooked: recipes name the simple one.
+    uint32 BaseOf(uint32 item)
+    {
+        if (!Ours(item))
+            return item;
+        std::string recipe;
+        {
+            std::shared_lock lock(g_dishLock);
+            auto it = g_dishes.find(item);
+            if (it == g_dishes.end() || it->second.dead)
+                return 0;
+            recipe = it->second.recipe;
+            if (recipe[0] != 's')
+                for (auto const& [entry, d] : g_dishes)     // also of a recipe nobody knows any more
+                    if (d.grade == SIMPLE && !d.dead && d.recipe == recipe)
+                        return entry;
+        }
+        return DishOf(recipe, SIMPLE);
+    }
+
+    // The simple dish first, then the better ones: the good food is the last to go into the pot.
+    std::vector<uint32> VersionsOf(uint32 base)
+    {
+        std::vector<std::pair<uint8, uint32>> found{ { uint8(SIMPLE), base } };
+        std::shared_lock lock(g_dishLock);
+        std::set<std::string> recipes;
+        if (Ours(base))
+        {
+            if (auto it = g_dishes.find(base); it != g_dishes.end())
+                recipes.insert(it->second.recipe);
+        }
+        else
+            for (Taught const& t : g_taught)
+                if (t.product == base)
+                    recipes.insert("s" + std::to_string(t.spell));
+        if (!recipes.empty())
+            for (auto const& [entry, d] : g_dishes)
+                if (entry != base && !d.dead && recipes.count(d.recipe))
+                    found.emplace_back(d.grade, entry);
+        std::sort(found.begin(), found.end());
+        std::vector<uint32> out;
+        for (auto const& [grade, entry] : found) out.push_back(entry);
+        return out;
+    }
+
+    bool MayGoIn(uint32 base) { return base && (Ours(base) || g_ingredients.count(base)); }
+
+    // What went into a dish, in words: for the storyteller.
+    std::string MadeOf(uint32 dish)
+    {
+        std::string recipe, out;
+        {
+            std::shared_lock lock(g_dishLock);
+            if (auto it = g_dishes.find(dish); it != g_dishes.end())
+                recipe = it->second.recipe;
+        }
+        if (recipe.empty())
+            for (Taught const& t : g_taught)
+                if (t.product == dish)
+                    recipe = "s" + std::to_string(t.spell);
+        if (!recipe.empty())
+            for (auto const& [item, count] : NeedOf(recipe))
+                if (ItemTemplate const* t = sObjectMgr->GetItemTemplate(item))
+                    out += (out.empty() ? "" : ", ") + t->Name1;
+        return out;
+    }
+
+    // For the other modules: what cooking makes of exactly these things.
+    std::pair<uint32, uint32> KnownDish(std::vector<uint32> const& items)
+    {
+        if (!g.cooking)
+            return { 0, 0 };
+        std::vector<uint32> things;
+        for (uint32 x : items)
+            if (things.push_back(BaseOf(x)); !MayGoIn(things.back()))
+                return { 0, 0 };
+        std::sort(things.begin(), things.end());
+        std::string key;
+        std::map<uint32, uint32> sum;
+        for (uint32 x : things)
+        {
+            key += (key.empty() ? "" : "+") + std::to_string(x);
+            ++sum[x];
+        }
+        if (g_found.count(key))
+            return { DishOf(key, SIMPLE), 1 };
+        for (Taught const& t : g_taught)
+            if (std::map<uint32, uint32>(t.need.begin(), t.need.end()) == sum)
+                return { t.product, t.count };
+        return { 0, 0 };
+    }
+
     std::string const Schema = R"({"type":"object","properties":{"sense":{"type":"boolean"},"look":{"type":"integer"},"effect":{"type":"integer"},"name":{"type":"string"},"line":{"type":"string"}},)"
         R"("required":["sense","look","effect","name","line"]})";
 
@@ -550,9 +648,16 @@ namespace
         std::ostringstream o;
         o << "You are the storyteller of a World of Warcraft realm. " << p->GetName() << " stands at a stone hearth and cooks something in one pot that nobody ever cooked before. You name the dish. "
              "It leans towards the " << moods[Rand(0, uint32(std::size(moods)) - 1)] << ".\n\nInto the pot went:\n";
+        bool again = false;
         for (uint32 x : parts)
             if (ItemTemplate const* t = sObjectMgr->GetItemTemplate(x))
-                o << "- " << t->Name1 << (t->Description.empty() ? "" : ": " + t->Description.substr(0, 100)) << "\n";
+            {
+                std::string const from = MadeOf(x);
+                again = again || !from.empty();
+                o << "- " << t->Name1 << (from.empty() ? "" : " (a finished dish, made of " + from + ")") << (t->Description.empty() ? "" : ": " + t->Description.substr(0, 100)) << "\n";
+            }
+        if (again)
+            o << "A finished dish went back into the pot. The new one is what becomes of it: one can still tell what it was, and what was added has changed it.\n";
         o << "\n\"look\": which of these existing dishes it looks like, by number. Take one with similar things in it:\n";
         for (size_t i = 0; i < r.looks.size(); ++i)
             o << i + 1 << ". " << r.looks[i]->Name1 << "\n";
@@ -567,7 +672,22 @@ namespace
         r.prompt = o.str();
     }
 
-    uint32 CountOf(Player* p, uint32 item) { return p->GetItemCount(item, false); }
+    uint32 CountOf(Player* p, uint32 item)
+    {
+        uint32 n = 0;
+        for (uint32 x : VersionsOf(item)) n += p->GetItemCount(x, false);
+        return n;
+    }
+
+    void TakeFrom(Player* p, uint32 item, uint32 count)
+    {
+        for (uint32 x : VersionsOf(item))
+            if (uint32 const n = std::min(count, p->GetItemCount(x, false)))
+            {
+                p->DestroyItemCount(x, n, true);
+                count -= n;
+            }
+    }
 
     bool HasAll(Player* p, std::map<uint32, uint32> const& need)
     {
@@ -607,10 +727,11 @@ namespace
         {
             if (!g.invent) return Fail(p, "Only learned recipes are cooked on this realm.");
             if (things.size() < 2 || things.size() > MAX_IN) return Fail(p, "A new dish needs two to four ingredients.");
+            for (uint32& x : things) x = BaseOf(x);
             std::sort(things.begin(), things.end());
             for (uint32 x : things)
             {
-                if (!g_ingredients.count(x)) return Fail(p, "No cook would put that into a pot.");
+                if (!MayGoIn(x)) return Fail(p, "No cook would put that into a pot.");
                 ++r.need[x];
                 r.mixture += (r.mixture.empty() ? "" : "+") + std::to_string(x);
             }
@@ -672,7 +793,7 @@ namespace
         if (!HasAll(p, r.need))
             return Fail(p, "Some of the ingredients are gone. Nothing else was lost.");
         for (auto const& [item, count] : r.need)
-            p->DestroyItemCount(item, count, true);
+            TakeFrom(p, item, count);
 
         uint8 const grade = uint8(std::clamp<int32>(r.served, BURNT, MASTERFUL));
         if (r.nonsense || r.recipe.empty())
@@ -871,6 +992,25 @@ namespace
             if (!list.empty())
                 Send(p, "THINGS\t" + list);
         }
+        else if (what == "KIN")
+        {
+            // which dish these are, whatever their quality
+            std::string list;
+            uint32 x = 0;
+            for (uint32 n = 0; n < 20 && in >> x; ++n)
+            {
+                uint32 const base = Ours(x) ? BaseOf(x) : 0;
+                if (ItemTemplate const* t = base ? sObjectMgr->GetItemTemplate(base) : nullptr)
+                {
+                    if (NeedsRow(base))
+                        SendRow(p, t);
+                    p->GetSession()->SendItemQuerySingleResponse(base);
+                }
+                list += (list.empty() ? "" : ",") + std::to_string(x) + ":" + std::to_string(base);
+            }
+            if (!list.empty())
+                Send(p, "KIN\t" + list);
+        }
         else if (what == "BOOK")
         {
             Send(p, "CLEAR\t" + std::to_string(p->GetPureSkillValue(COOKING)));
@@ -933,6 +1073,16 @@ namespace
             }
             else
                 for (auto const& [key, f] : g_found) gone.insert(key);
+            // and whatever was cooked from it
+            for (bool more = true; more;)
+            {
+                more = false;
+                for (auto const& [key, f] : g_found)
+                    if (!gone.count(key))
+                        for (uint32 x : PartsOf(key))
+                            if (auto it = g_dishes.find(x); it != g_dishes.end() && gone.count(it->second.recipe))
+                                more = gone.insert(key).second;
+            }
             for (auto& [entry, d] : g_dishes)
                 if (gone.count(d.recipe))
                     d.dead = true;
@@ -1074,7 +1224,11 @@ public:
         LocalLevelScaling::ScaledItemTemplateOwner.store(&Resolve);
     }
 
-    void OnStartup() override { Index(); }
+    void OnStartup() override
+    {
+        Index();
+        CraftLink::Recipes().push_back(KnownDish);
+    }
 
     void OnUpdate(uint32) override
     {

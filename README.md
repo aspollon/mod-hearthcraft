@@ -24,6 +24,13 @@ burns, half of it can be saved.
 mixture gives the same dish for everyone on the realm. It goes into the cook's book with the name of who found it, and the
 first time teaches a point of skill. Only things the game's own cooking recipes ask for are ingredients.
 
+**Dishes as ingredients.** What came out of a pot may go back into one: a stew with something added becomes a new dish of
+its own, and that one may be cooked further, too. In the cookbook such a recipe hangs below the dish it grew out of. A dish
+counts as itself however well it was cooked; the simple ones go into the pot first.
+
+**With mod-everember.** The gentle flame of the reliquary knows the recipes of the cooks: the same things give the same dish
+there. Shapes, companions and spells come out of the reliquary only.
+
 ## Needs
 
 - For new dishes: mod-ollama-chat-coa with a language model. Learned recipes work without it.
