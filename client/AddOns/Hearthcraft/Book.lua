@@ -1,0 +1,220 @@
+-- The cookbook beside the hearth, a tree like the reliquary's: where a dish comes from, its main ingredient, the recipe,
+-- and below it, further in, every recipe that takes the same things and one or two more.
+local H = Hearthcraft
+H.recipes = {}
+local recipes, coming, open = H.recipes, nil, {}
+local ROWS, HEIGHT = 21, 22
+
+local b = CreateFrame("Frame", "HearthcraftBook", H.frame)
+b:SetSize(370, 970 * H.scale - 20)
+b:SetPoint("TOPLEFT", H.frame, "TOPRIGHT", -4, -34)
+b:EnableMouse(true)
+b:SetBackdrop({ bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark", edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Gold-Border",
+  tile = true, tileSize = 32, edgeSize = 24, insets = { left = 6, right = 6, top = 6, bottom = 6 } })
+b:SetBackdropColor(0.45, 0.3, 0.2, 1)
+b:Hide()
+
+local head = H.Text(b, 18)
+head:SetPoint("TOP", 0, -16)
+head:SetText("Cookbook")
+local none = H.Text(b, 14, 0.9, 0.8, 0.65)
+none:SetPoint("CENTER")
+none:SetWidth(280)
+
+local search = CreateFrame("EditBox", "HearthcraftSearch", b, "InputBoxTemplate")
+search:SetSize(300, 20)
+search:SetPoint("TOP", 4, -42)
+search:SetAutoFocus(false)
+search:SetScript("OnEscapePressed", function(self) self:SetText("") self:ClearFocus() end)
+local hint = search:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+hint:SetPoint("LEFT", 2, 0)
+hint:SetText("Search a dish or an ingredient")
+
+local scroll = CreateFrame("ScrollFrame", "HearthcraftBookScroll", b, "FauxScrollFrameTemplate")
+scroll:SetPoint("TOPLEFT", 14, -68)
+scroll:SetPoint("BOTTOMRIGHT", -36, 16)
+
+-- whether everything a dish takes is also in the other one, and the other has more
+local function Within(a, c)
+  if #a >= #c then return false end
+  local left = {}
+  for _, x in ipairs(c) do left[x.id] = (left[x.id] or 0) + 1 end
+  for _, x in ipairs(a) do
+    if (left[x.id] or 0) == 0 then return false end
+    left[x.id] = left[x.id] - 1
+  end
+  return true
+end
+
+local lines = {}
+local function Build()
+  wipe(lines)
+  local want = search:GetText():lower()
+  local tree, tops = {}, {}
+  for _, r in pairs(recipes) do
+    if want == "" or r.name:lower():find(want, 1, true) or r.text:lower():find(want, 1, true) then
+      local top = r.taught and "Learned from a trainer" or "Own discoveries"
+      if not tree[top] then tree[top] = {} tops[#tops + 1] = top end
+      tree[top][r.main] = tree[top][r.main] or {}
+      tinsert(tree[top][r.main], r)
+    end
+  end
+  table.sort(tops)
+  for _, top in ipairs(tops) do
+    local twigs, n = {}, 0
+    for name, list in pairs(tree[top]) do twigs[#twigs + 1] = name n = n + #list end
+    table.sort(twigs)
+    local shut = open[top] == false and want == ""
+    lines[#lines + 1] = { depth = 0, label = top .. " |cffb09a78(" .. n .. ")|r", key = top, shut = shut }
+    if not shut then
+      for _, twig in ipairs(twigs) do
+        local list, key = tree[top][twig], top .. "/" .. twig
+        local closed = open[key] == false and want == ""
+        lines[#lines + 1] = { depth = 1, label = twig .. " |cffb09a78(" .. #list .. ")|r", key = key, shut = closed }
+        if not closed then
+          table.sort(list, function(x, y) if #x.parts ~= #y.parts then return #x.parts < #y.parts end return x.name < y.name end)
+          local children, roots = {}, {}
+          for i, r in ipairs(list) do
+            local parent
+            for k = i - 1, 1, -1 do if Within(list[k].parts, r.parts) then parent = list[k] break end end
+            if parent then children[parent] = children[parent] or {} tinsert(children[parent], r) else roots[#roots + 1] = r end
+          end
+          local function Add(r, depth, parent)
+            lines[#lines + 1] = { depth = depth, recipe = r, parent = parent }
+            for _, c in ipairs(children[r] or {}) do Add(c, depth + 1, r) end
+          end
+          for _, r in ipairs(roots) do Add(r, 2) end
+        end
+      end
+    end
+  end
+end
+
+-- what a grown recipe has that the one above it has not
+local function More(r, parent)
+  local left, out = {}, {}
+  for _, x in ipairs(parent.parts) do left[x.id] = (left[x.id] or 0) + 1 end
+  for _, x in ipairs(r.parts) do
+    if (left[x.id] or 0) > 0 then left[x.id] = left[x.id] - 1 else out[#out + 1] = x.name end
+  end
+  return "+ " .. table.concat(out, " + ")
+end
+
+-- how often the bags allow it
+local function Can(r)
+  local n = 999
+  for _, x in ipairs(r.parts) do n = math.min(n, math.floor(GetItemCount(x.id) / x.count)) end
+  return n
+end
+
+local COLOR = { "|cffffffff", "|cff4be36a", "|cffc77dff" }
+local rows = {}
+local function Draw()
+  local from = FauxScrollFrame_GetOffset(scroll)
+  FauxScrollFrame_Update(scroll, #lines, ROWS, HEIGHT)
+  for i, row in ipairs(rows) do
+    local l = lines[from + i]
+    row.line = l
+    if l then
+      local x = 4 + l.depth * 14
+      row.icon:ClearAllPoints()
+      row.icon:SetPoint("LEFT", x, 0)
+      if l.recipe then
+        local r, can = l.recipe, Can(l.recipe)
+        row.icon:SetTexture(GetItemIcon(r.entry) or "Interface\\Icons\\INV_Misc_QuestionMark")
+        row.icon:SetVertexColor(can > 0 and 1 or 0.45, can > 0 and 1 or 0.45, can > 0 and 1 or 0.45)
+        row.text:SetText((can > 0 and (COLOR[r.best] or COLOR[1]) or "|cff9a8a78") .. r.name .. "|r" .. (can > 0 and " [" .. can .. "]" or "") .. " |cffd8c39a" .. (l.parent and More(r, l.parent) or r.text) .. "|r")
+      else
+        row.icon:SetVertexColor(1, 1, 1)
+        row.icon:SetTexture(l.shut and "Interface\\Buttons\\UI-PlusButton-Up" or "Interface\\Buttons\\UI-MinusButton-Up")
+        row.text:SetText("|cffffdf8e" .. l.label .. "|r")
+      end
+      row.text:SetWidth(row:GetWidth() - x - 24)
+      row:Show()
+    else
+      row:Hide()
+    end
+  end
+  none:SetText(next(recipes) == nil and "Still empty.\n\nA cooking trainer teaches the first dishes. Whatever you invent yourself is written down here, too."
+    or #lines == 0 and "Nothing in the book sounds like that." or "")
+end
+local function Fresh() Build() Draw() end
+scroll:SetScript("OnVerticalScroll", function(self, offset) FauxScrollFrame_OnVerticalScroll(self, offset, HEIGHT, Draw) end)
+search:SetScript("OnTextChanged", function(self) if self:GetText() == "" then hint:Show() else hint:Hide() end Fresh() end)
+
+for i = 1, ROWS do
+  local row = CreateFrame("Button", nil, b)
+  row:SetSize(316, HEIGHT)
+  row:SetPoint("TOPLEFT", 14, -68 - (i - 1) * HEIGHT)
+  row.icon = row:CreateTexture(nil, "ARTWORK")
+  row.icon:SetSize(18, 18)
+  row.text = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+  row.text:SetPoint("LEFT", row.icon, "RIGHT", 4, 0)
+  row.text:SetJustifyH("LEFT")
+  row.text:SetHeight(HEIGHT)
+  row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+  row:SetScript("OnClick", function(self)
+    local l = self.line
+    if not l then return end
+    if l.recipe then
+      if IsShiftKeyDown() then
+        local _, link = GetItemInfo(l.recipe.entry)
+        if link then ChatEdit_InsertLink(link) end
+      else
+        H.Choose(l.recipe)
+      end
+    else
+      open[l.key] = l.shut and true or false
+      Fresh()
+    end
+  end)
+  row:SetScript("OnEnter", function(self)
+    local r = self.line and self.line.recipe
+    if not r then return end
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetHyperlink("item:" .. r.entry)
+    GameTooltip:AddLine(" ")
+    for _, x in ipairs(r.parts) do
+      local have = GetItemCount(x.id)
+      GameTooltip:AddLine(x.count .. " x " .. x.name .. " (" .. have .. ")", have >= x.count and 0.85 or 1, have >= x.count and 0.76 or 0.4, have >= x.count and 0.6 or 0.3)
+    end
+    if r.best > 1 then GameTooltip:AddLine(r.best == 3 and "You have cooked it masterfully." or "You have cooked it finely.", 0.8, 0.7, 1) end
+    if r.by ~= "" then GameTooltip:AddLine("First cooked by " .. r.by, 1, 0.6, 0.25) end
+    GameTooltip:AddLine("Click to cook it. Shift-click to link it.", 0.7, 0.7, 0.7)
+    GameTooltip:Show()
+  end)
+  row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  rows[i] = row
+end
+
+-- the realm sends the whole book when the window opens, and single dishes as they change
+function H.on.CLEAR() coming = {} end
+function H.on.DISH(key, entry, best, from, main, name, by, list)
+  local r = { key = key, entry = tonumber(entry), best = tonumber(best) or 1, taught = from == "T", main = main, name = name, by = by or "", parts = {} }
+  local names = {}
+  for id, count, what in (list or ""):gmatch("(%d+):(%d+):([^;]*)") do
+    -- an own dish may take the same thing twice; a trainer's says how many
+    if r.taught then
+      tinsert(r.parts, { id = tonumber(id), count = tonumber(count), name = what })
+      names[#names + 1] = (count ~= "1" and count .. " " or "") .. what
+    else
+      tinsert(r.parts, { id = tonumber(id), count = tonumber(count), name = count ~= "1" and count .. " " .. what or what })
+      names[#names + 1] = r.parts[#r.parts].name
+    end
+  end
+  r.text = table.concat(names, " + ")
+  if coming then coming[key] = r else recipes[key] = r if b:IsShown() then Fresh() end end
+end
+function H.on.READY()
+  if coming then
+    wipe(recipes)
+    for k, r in pairs(coming) do recipes[k] = r end
+    coming = nil
+  end
+  if b:IsShown() then Fresh() end
+  if H.frame:IsShown() then H.Redraw() end
+end
+function H.ToggleBook() if b:IsShown() then b:Hide() else b:Show() Fresh() end PlaySound("igSpellBookOpen") end
+b:RegisterEvent("BAG_UPDATE")
+b:SetScript("OnEvent", function() if b:IsShown() then Draw() end end)
+H.Lines = function() Build() return lines end   -- for the tests

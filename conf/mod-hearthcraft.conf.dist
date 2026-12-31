@@ -1,0 +1,81 @@
+[worldserver]
+
+########################################
+# mod-hearthcraft
+########################################
+#
+#    Hearthcraft.Enable
+#        Description: Professions done by hand, in a window of their own. The ordinary profession window stays as it is.
+#                     Off: nobody can use the window; dishes already cooked stay as they are.
+#        Default:     1
+
+Hearthcraft.Enable = 1
+
+#    Hearthcraft.Cooking
+#        Description: Cooking over the hearth: ingredients, heat, stirring, off the fire in time.
+#        Default:     1
+
+Hearthcraft.Cooking = 1
+
+#    Hearthcraft.Cooking.NeedFire
+#        Description: The cook has to stand at a cooking fire, as with ordinary cooking.
+#        Default:     0
+
+Hearthcraft.Cooking.NeedFire = 0
+
+#    Hearthcraft.Experiments
+#        Description: Mixtures no recipe knows. The language model of mod-ollama-chat-coa says what comes of them; without
+#                     it only learned recipes can be cooked.
+#        Default:     1
+
+Hearthcraft.Experiments = 1
+
+#    Hearthcraft.Time.Base
+#    Hearthcraft.Time.Ingredient
+#    Hearthcraft.Time.Portion
+#        Description: How long a round takes, in seconds: so many to begin with, so many for each ingredient, and so many
+#                     for each further portion in the pot.
+#        Default:     10, 3, 1
+
+Hearthcraft.Time.Base = 10
+Hearthcraft.Time.Ingredient = 3
+Hearthcraft.Time.Portion = 1
+
+#    Hearthcraft.Portions
+#        Description: The most portions of a known recipe in one round.
+#        Default:     20
+
+Hearthcraft.Portions = 20
+
+#    Hearthcraft.Fine
+#    Hearthcraft.Masterful
+#        Description: How many percent more a fine and a masterful dish does than a simple one, which is as good as what the
+#                     ordinary profession window makes.
+#        Default:     25, 50
+
+Hearthcraft.Fine = 25
+Hearthcraft.Masterful = 50
+
+#    Hearthcraft.Masterful.Duration
+#        Description: What a masterful dish strengthens lasts so many times as long. 1: no longer than any other.
+#        Default:     2
+
+Hearthcraft.Masterful.Duration = 2
+
+#    Hearthcraft.Burnt.Saved
+#        Description: How many percent of the portions can be saved as simple ones when a whole pot burns.
+#        Default:     50
+
+Hearthcraft.Burnt.Saved = 50
+
+#    Hearthcraft.PerMinute
+#        Description: How many new mixtures one character may try in a minute (each asks the language model once).
+#        Default:     6
+
+Hearthcraft.PerMinute = 6
+
+#    Hearthcraft.Tone
+#        Description: The voice in which the lines on new dishes are written.
+#        Default:     "a warm, homely voice with a dry joke now and then"
+
+Hearthcraft.Tone = "a warm, homely voice with a dry joke now and then"

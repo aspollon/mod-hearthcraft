@@ -1,0 +1,10 @@
+{
+  "about": "Read by AFK Realm (https://github.com/aspollon/AFK-Realm) when it builds the server. New mixtures are named and described by mod-ollama-chat-coa's language model; without it learned recipes work all the same.",
+  "patches": [],
+  "settings": [],
+  "client": {
+    "addons": [
+      "client/AddOns/Hearthcraft"
+    ]
+  }
+}
