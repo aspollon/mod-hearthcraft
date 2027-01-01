@@ -5,14 +5,13 @@
 ########################################
 #
 #    Hearthcraft.Enable
-#        Description: Professions done by hand, in a window of their own. The ordinary profession window stays as it is.
-#                     Off: nobody can use the window; dishes already cooked stay as they are.
+#        Description: Professions with a window of their own. Off: nobody can use it; dishes already cooked stay as they are.
 #        Default:     1
 
 Hearthcraft.Enable = 1
 
 #    Hearthcraft.Cooking
-#        Description: Cooking over the hearth: ingredients, heat, stirring, off the fire in time.
+#        Description: Cooking over the hearth.
 #        Default:     1
 
 Hearthcraft.Cooking = 1
@@ -30,16 +29,14 @@ Hearthcraft.Cooking.NeedFire = 0
 
 Hearthcraft.Experiments = 1
 
-#    Hearthcraft.Time.Base
-#    Hearthcraft.Time.Ingredient
-#    Hearthcraft.Time.Portion
-#        Description: How long a round takes, in seconds: so many to begin with, so many for each ingredient, and so many
-#                     for each further portion in the pot.
-#        Default:     10, 3, 1
+#    Hearthcraft.Simmer
+#    Hearthcraft.Simmer.Portion
+#        Description: How long a pot simmers, in seconds, and how much longer for each further portion in it. A new dish
+#                     takes as long as the language model needs, but never less than this.
+#        Default:     4, 0.5
 
-Hearthcraft.Time.Base = 10
-Hearthcraft.Time.Ingredient = 3
-Hearthcraft.Time.Portion = 1
+Hearthcraft.Simmer = 4
+Hearthcraft.Simmer.Portion = 0.5
 
 #    Hearthcraft.Portions
 #        Description: The most portions of a known recipe in one round.
@@ -47,26 +44,39 @@ Hearthcraft.Time.Portion = 1
 
 Hearthcraft.Portions = 20
 
-#    Hearthcraft.Fine
-#    Hearthcraft.Masterful
-#        Description: How many percent more a fine and a masterful dish does than a simple one, which is as good as what the
-#                     ordinary profession window makes.
-#        Default:     25, 50
+#    Hearthcraft.New.Fail
+#        Description: How many percent of all mixtures nobody has cooked yet burn at the first try. The next try works, and a
+#                     known recipe never fails.
+#        Default:     20
 
-Hearthcraft.Fine = 25
-Hearthcraft.Masterful = 50
+Hearthcraft.New.Fail = 20
 
-#    Hearthcraft.Masterful.Duration
-#        Description: What a masterful dish strengthens lasts so many times as long. 1: no longer than any other.
+#    Hearthcraft.New.Luck
+#        Description: An invented dish gets its quality when it is found and keeps it. With 100 and plain ingredients a
+#                     third to a half are uncommon, one or two of ten rare, two to seven of a hundred epic and three to
+#                     fifteen of a thousand legendary: the more different things are in it, the better. Better ingredients help. 200: twice the chance of
+#                     anything better than common. What a trainer teaches is always common.
+#        Default:     100
+
+Hearthcraft.New.Luck = 100
+
+#    Hearthcraft.Uncommon
+#    Hearthcraft.Rare
+#    Hearthcraft.Epic
+#    Hearthcraft.Legendary
+#        Description: How many percent more such a dish does than the real one whose effect it has.
+#        Default:     20, 45, 75, 110
+
+Hearthcraft.Uncommon = 20
+Hearthcraft.Rare = 45
+Hearthcraft.Epic = 75
+Hearthcraft.Legendary = 110
+
+#    Hearthcraft.Epic.Duration
+#        Description: What an epic or legendary dish strengthens lasts so many times as long. 1: no longer than any other.
 #        Default:     2
 
-Hearthcraft.Masterful.Duration = 2
-
-#    Hearthcraft.Burnt.Saved
-#        Description: How many percent of the portions can be saved as simple ones when a whole pot burns.
-#        Default:     50
-
-Hearthcraft.Burnt.Saved = 50
+Hearthcraft.Epic.Duration = 2
 
 #    Hearthcraft.PerMinute
 #        Description: How many new mixtures one character may try in a minute (each asks the language model once).

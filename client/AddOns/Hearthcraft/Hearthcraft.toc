@@ -1,9 +1,9 @@
 ## Interface: 30300
 ## Title: Hearthcraft
-## Notes: Cook by hand: mind the fire, add what is needed in time, stir, and invent dishes nobody ever made. /hearthcraft
-## Notes-deDE: Koche von Hand: Hitze halten, Zutaten rechtzeitig dazugeben, umrühren und Gerichte erfinden, die es noch nie gab. /hearthcraft
+## Notes: Cook what you have learned, and invent dishes nobody ever made. /hearthcraft
+## Notes-deDE: Koche, was du gelernt hast, und erfinde Gerichte, die es noch nie gab. /hearthcraft
 ## Author: aspollon
-## Version: 0.1
+## Version: 0.2
 ## SavedVariables: HearthcraftDB
 Hearthcraft.lua
 Cooking.lua

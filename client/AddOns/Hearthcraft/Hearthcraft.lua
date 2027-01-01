@@ -1,11 +1,11 @@
 -- Hearthcraft: the window over the hearth. This file holds the pictures, the layout and the talk with the realm;
--- Cooking.lua is the round at the fire, Book.lua the cookbook beside it.
+-- Cooking.lua is the pot over the fire, Book.lua the cookbook beside it.
 Hearthcraft = {}
 local H = Hearthcraft
 local PREFIX = "HCR"
 local MEDIA = "Interface\\AddOns\\Hearthcraft\\Media\\"
 local SCALE = 0.58                       -- the picture is 814 x 970
-H.scale = SCALE
+H.scale, H.MEDIA = SCALE, MEDIA
 
 function H.Ask(text) SendAddonMessage(PREFIX, "Q~" .. text, "WHISPER", UnitName("player")) end
 
@@ -36,6 +36,7 @@ local ART = {
   tick = { 930, 864, 64, 64 },
   dot = { 850, 940, 60, 60 },
 }
+H.ART = ART
 
 local f = CreateFrame("Frame", "HearthcraftFrame", UIParent)
 H.frame = f
@@ -131,10 +132,10 @@ end
 -- ---- what the realm says -------------------------------------------------------------------------------------------
 local on = {}
 H.on = on
-H.things, H.base, H.perThing, H.perPortion, H.portions = {}, 10, 3, 1, 20
-function on.HELLO(open, skilled, invent, base, perThing, perPortion, portions)
+H.things, H.portions = {}, 20
+function on.HELLO(open, skilled, invent, portions)
   H.open, H.skilled, H.invent = open == "1", skilled == "1", invent == "1"
-  H.base, H.perThing, H.perPortion, H.portions = tonumber(base) or 10, tonumber(perThing) or 3, tonumber(perPortion) or 1, tonumber(portions) or 20
+  H.portions = tonumber(portions) or 20
 end
 function on.THINGS(list)
   for id in (list or ""):gmatch("%d+") do H.things[tonumber(id)] = true end
@@ -164,15 +165,7 @@ function H.Toggle()
   f:Show()
 end
 SLASH_HEARTHCRAFT1, SLASH_HEARTHCRAFT2 = "/hearthcraft", "/cook"
-SlashCmdList.HEARTHCRAFT = function(what)
-  if what and what:lower():find("help") then
-    HearthcraftDB = HearthcraftDB or {}
-    HearthcraftDB.learned = {}
-    DEFAULT_CHAT_FRAME:AddMessage("|cffffc864Hearthcraft:|r the next round will be explained once more.")
-  else
-    H.Toggle()
-  end
-end
+SlashCmdList.HEARTHCRAFT = H.Toggle
 
 -- ---- the button on the minimap -------------------------------------------------------------------------------------
 local b = CreateFrame("Button", "HearthcraftMinimapButton", Minimap)
@@ -214,27 +207,51 @@ b:SetScript("OnDragStop", function(self) self:SetScript("OnUpdate", nil) end)
 b:SetScript("OnEnter", function(self)
   GameTooltip:SetOwner(self, "ANCHOR_LEFT")
   GameTooltip:AddLine("Hearthcraft")
-  GameTooltip:AddLine("Cook by hand, over your own fire.", 1, 1, 1)
+  GameTooltip:AddLine("Cook what you have learned, or invent something new.", 1, 1, 1)
   GameTooltip:AddLine("Shift-drag to slide it round the map.", 0.7, 0.7, 0.7)
   GameTooltip:Show()
 end)
 b:SetScript("OnLeave", function() GameTooltip:Hide() end)
 Place()
 
--- ---- the way in from the ordinary cooking window ---------------------------------------------------------------------
+-- ---- in place of the ordinary cooking window --------------------------------------------------------------------------
+-- Cooking opens this window, unless the hero would rather have the game's own. Everything a trainer taught is in the
+-- cookbook here as well.
 local door
+local function Cooking() return GetTradeSkillLine and GetTradeSkillLine() == (GetSpellInfo(2550)) and not (IsTradeSkillLinked and IsTradeSkillLinked()) end
+local function Settings() HearthcraftDB = HearthcraftDB or {} return HearthcraftDB end
+local function Shut()
+  if CloseTradeSkill then CloseTradeSkill() end
+  if TradeSkillFrame and TradeSkillFrame:IsShown() then HideUIPanel(TradeSkillFrame) end
+end
+-- to the game's own window, and it stays that way
+function H.Standard()
+  Settings().standard = true
+  f:Hide()
+  CastSpellByName((GetSpellInfo(2550)))
+end
 local function Door()
-  local cooking = GetTradeSkillLine and GetTradeSkillLine() == (GetSpellInfo(2550)) and not (IsTradeSkillLinked and IsTradeSkillLinked())
   if TradeSkillFrame and not door then
     door = CreateFrame("Button", "HearthcraftDoor", TradeSkillFrame, "UIPanelButtonTemplate")
-    door:SetSize(120, 22)
+    door:SetSize(110, 22)
     door:SetPoint("BOTTOMRIGHT", TradeSkillFrame, "TOPRIGHT", -40, -13)
-    door:SetText("Cook by hand")
-    door:SetScript("OnClick", function() if not f:IsShown() then H.Toggle() end end)
+    door:SetText("Hearthcraft")
+    door:SetScript("OnEnter", function(self) GameTooltip:SetOwner(self, "ANCHOR_RIGHT") GameTooltip:AddLine("Cook over the hearth") GameTooltip:AddLine("Cooking opens the hearth again from now on.", 1, 1, 1, true) GameTooltip:Show() end)
+    door:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    door:SetScript("OnClick", function() Settings().standard = nil Shut() f:Show() end)
   end
-  if door then if cooking and H.open ~= false then door:Show() else door:Hide() end end
+  if door then if Cooking() and H.open then door:Show() else door:Hide() end end
 end
 local trade = CreateFrame("Frame")
 trade:RegisterEvent("TRADE_SKILL_SHOW")
 trade:RegisterEvent("TRADE_SKILL_UPDATE")
-trade:SetScript("OnEvent", Door)
+trade:SetScript("OnEvent", function(self, event)
+  if event == "TRADE_SKILL_SHOW" and H.open and not Settings().standard and Cooking() then
+    Shut()
+    if f:IsShown() then f:Hide() else f:Show() end      -- the same key opens and closes
+    -- the game's window may only come up after this
+    self:SetScript("OnUpdate", function(s) s:SetScript("OnUpdate", nil) if TradeSkillFrame and TradeSkillFrame:IsShown() and Cooking() then Shut() end end)
+    return
+  end
+  Door()
+end)

@@ -1,17 +1,13 @@
--- The round at the fire. S is everything about it; Step moves it on, Draw paints it.
+-- The pot over the fire: four places above it, what the bags hold below. S is everything about it; Draw paints it. What
+-- comes out, and how good it is, the realm decides.
 local H = Hearthcraft
 local f, At, Text, Sprite, SCALE = H.frame, H.At, H.Text, H.Sprite, H.scale
-local SOCKET, SLOTX, SY = { 246, 407, 569 }, { 166, 327, 487, 648 }, 779
-local WID = 0.095                         -- half the golden field
-local WORD = { [0] = "Burnt", "Simple", "Fine", "Masterful" }
-local S = { mode = "mix", pot = {} }
+local SLOTX = { 166, 327, 487, 648 }
+local S = { mode = "mix", pot = {}, n = 1 }
 H.S = S
-local T, show, pumpA, spin, ladle = 0, 0.5, 0, 0, 0
-local min, max, sin, cos, floor, abs, random = math.min, math.max, math.sin, math.cos, math.floor, math.abs, math.random
+local T, heat, flare = 0, 0.5, 0
+local min, max, sin, cos, floor, random = math.min, math.max, math.sin, math.cos, math.floor, math.random
 local function Clamp(v, a, b) return max(a or 0, min(b or 1, v)) end
-
--- every ingredient wants its own heat, always the same
-local function Wants(id) return 0.36 + (id * 7 % 37) / 100 end
 
 -- ---- which dish lies there ------------------------------------------------------------------------------------------
 -- a trainer's recipe is known by what it takes, an own one by exactly what was laid in
@@ -34,7 +30,7 @@ local function Match()
   return H.recipes[table.concat(s, "+")]
 end
 
--- a dish counts as itself however well it was cooked; the realm says which are the same (KIN)
+-- of a dish found long ago there may be several qualities; the realm says which are the same (KIN)
 local kin, asked = {}, {}
 local function Own(id) return id >= 4940000 and id <= 4949999 end
 local function Base(id) if Own(id) then return kin[id] end return id end
@@ -54,7 +50,6 @@ local function Most()
   for _, p in ipairs(r.parts) do n = min(n, floor(Count(p.id) / p.count)) end
   return n
 end
-local function Seconds() return H.base + H.perThing * #S.pot + H.perPortion * (S.n - 1) end
 
 -- an own dish needs one ingredient at least; a finished dish alone needs something added
 local function New() return #S.pot >= 2 or #S.pot == 1 and not Own(S.pot[1]) end
@@ -69,8 +64,6 @@ for i, x in ipairs(SLOTX) do
   p.icon = p:CreateTexture(nil, "ARTWORK")
   p.icon:SetAllPoints()
   p.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-  p.tick = Sprite(7, "tick", 58, x, 267)
-  p.tick:SetVertexColor(0.56, 0.9, 0.48)
   p:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
   p:SetScript("OnClick", function()
     if S.mode ~= "mix" or not S.pot[i] then return end
@@ -90,6 +83,7 @@ for i, x in ipairs(SLOTX) do
     GameTooltip:Show()
   end)
   p:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  p.x = x
   places[i] = p
 end
 
@@ -203,97 +197,101 @@ more:SetScript("OnClick", function() Change(S.n + (IsShiftKeyDown() and 5 or 1))
 most:SetScript("OnClick", function() Change(Most()) end)
 
 -- ---- the picture --------------------------------------------------------------------------------------------------------
-local WHITE = "Interface\\Buttons\\WHITE8X8"
-local glow = Sprite(1, "puff", 520, 407, 620)
+-- the pot stands at 412, 579 and is 367 wide; its opening is round 412, 537; the logs lie on 834
+local OX, OY, RX, RY, BASE = 412, 537, 121, 62, 834
+local glow = Sprite(1, "puff", 520, 412, 700)
 glow:SetBlendMode("ADD")
 glow:SetVertexColor(1, 0.5, 0.18)
-local fire, front, pots = {}, {}, {}
+
+-- A fire in four sizes. The logs lie still; the flames are cut into strips that sway, higher up more, and leap from one size
+-- to the next.
+local STRIPS, CUT, WIDE = 12, 0.56, 350
+local TALL = WIDE * 273 / 254
+local fire, front = {}, {}
 for i = 0, 3 do
-  fire[i] = Sprite(1, "fire" .. i, 250, 407, 694 - 250 * 273 / 254 / 2)
-  front[i] = Sprite(5, "front" .. i, 250, 407, 694 - 250 * 137 / 254 / 2)
-  pots[i] = Sprite(2, "pot" .. i, 262, 411, 512)
+  local c = H.ART["fire" .. i]
+  local function Cut(a, b)
+    local t = H.layer[1]:CreateTexture(nil, "ARTWORK")
+    t:SetTexture(H.MEDIA .. "Sprites")
+    t:SetTexCoord(c[1] / 1024, (c[1] + c[3]) / 1024, (c[2] + c[4] * a) / 1024, (c[2] + c[4] * b) / 1024)
+    t:SetSize(WIDE * SCALE, TALL * (b - a) * SCALE)
+    return t
+  end
+  local logs = Cut(CUT, 1)
+  At(logs, OX, BASE - TALL * (1 - CUT) / 2)
+  fire[i] = { logs = logs }
+  for s = 1, STRIPS do fire[i][s] = Cut(CUT * (s - 1) / STRIPS, CUT * s / STRIPS) end
+  front[i] = Sprite(5, "front" .. i, WIDE, OX, BASE - WIDE * 137 / 254 / 2)
 end
-local spoon = Sprite(3, "ladle", 165, 411, 440)
-local rim = Sprite(4, "rim", 262, 411, 512)
-local dish = Sprite(4, "dish1", 290, 407, 555)
+local function Noise(t) return sin(t * 2.3) * 0.5 + sin(t * 5.1 + 1.3) * 0.3 + sin(t * 9.7 + 4) * 0.2 end
+local function Burn(on)
+  local v = on and Clamp(heat + Noise(T * 1.5) * 0.42 * min(1, heat), 0, 3) or -2
+  local a = floor(v)
+  for i = 0, 3 do
+    local alpha = i == a and (a < 3 and 1 - (v - a) * 0.35 or 1) or i == a + 1 and v - a or 0
+    local x = fire[i]
+    front[i]:SetAlpha(alpha)
+    x.logs:SetAlpha(alpha)
+    for s = 1, STRIPS do
+      local t = x[s]
+      t:SetAlpha(alpha)
+      if alpha > 0 then
+        local u = 1 - (s - 1) / STRIPS
+        local lift = 1 + u * 0.06 * Noise(T * 2.1 + i)
+        local tall = TALL * CUT / STRIPS * lift
+        t:SetHeight((tall + 1) * SCALE)
+        At(t, OX + u * u * (sin(T * 6.3 - u * 5.5 + i) * 13 + sin(T * 10.7 - u * 9) * 6), BASE - TALL * (1 - CUT) - TALL * CUT * u * lift + tall / 2)
+      end
+    end
+  end
+end
+
+local pots = { [0] = Sprite(2, "pot0", 367, OX, 579), Sprite(2, "pot1", 367, OX, 579), Sprite(2, "pot3", 367, OX, 579) }
+-- what swims in it: round pieces, four of each thing
+local bits = {}
+for i = 1, 16 do
+  local t = H.layer[3]:CreateTexture(nil, "ARTWORK")
+  t:SetSize(46 * SCALE, 46 * SCALE)
+  t:Hide()
+  bits[i] = t
+end
+local function Round(t, icon) if not SetPortraitToTexture or not pcall(SetPortraitToTexture, t, icon) then t:SetTexture(icon) end end
+local bubbles = {}
+for i = 1, 9 do bubbles[i] = Sprite(3, "ring", 16) bubbles[i]:Hide() end
+local spoon = H.layer[3]:CreateTexture(nil, "OVERLAY")
+do
+  local c = H.ART.ladle
+  spoon:SetTexture(H.MEDIA .. "Sprites")
+  spoon:SetTexCoord(c[1] / 1024, (c[1] + c[3]) / 1024, c[2] / 1024, (c[2] + c[4]) / 1024)
+  spoon:SetSize(230 * SCALE, 230 * SCALE)
+  spoon:Hide()
+end
+local rim = Sprite(4, "rim", 367, OX, 579)
+-- a new dish: the hearth breathes
+local breath = Sprite(4, "puff", 600, OX, OY)
+breath:SetBlendMode("ADD")
+breath:SetVertexColor(1, 0.8, 0.42)
 local shine = H.layer[2]:CreateTexture(nil, "ARTWORK")
 shine:SetTexture("Interface\\Cooldown\\starburst")
 shine:SetBlendMode("ADD")
-At(shine, 407, 550)
-local fall = H.layer[4]:CreateTexture(nil, "OVERLAY")
-fall:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-fall:SetSize(60 * SCALE, 60 * SCALE)
-fall:Hide()
-
--- the gauges: 25 wide, from 668 up to 421; both ends are round, so the colours keep clear of them
-local function Bar(x, layer, blend)
-  local t = H.layer[1]:CreateTexture(nil, layer or "ARTWORK")
-  t:SetTexture(WHITE)
-  t.x = x
-  function t:Span(a, b)      -- from a to b, 0 at the bottom and 1 at the top
-    a, b = Clamp(a), Clamp(b)
-    if b - a < 0.003 then self:Hide() return end
-    self:ClearAllPoints()
-    self:SetPoint("BOTTOM", f, "TOPLEFT", self.x * SCALE, -(663 - a * 237) * SCALE)
-    self:SetSize(23 * SCALE, (b - a) * 237 * SCALE)
-    self:Show()
-  end
-  if blend then t:SetBlendMode(blend) end
-  return t
-end
-local function GY(v) return 663 - Clamp(v) * 237 end
-local cold, warm = Bar(130, "BORDER"), Bar(130, "BORDER")
-cold:Span(0.02, 0.5) cold:SetGradient("VERTICAL", 0.12, 0.17, 0.22, 0.4, 0.24, 0.09)
-warm:Span(0.5, 0.98) warm:SetGradient("VERTICAL", 0.4, 0.24, 0.09, 0.42, 0.05, 0.04)
-local field, ready, done = Bar(130), Bar(684, "BORDER"), Bar(684)
-field:SetVertexColor(1, 0.84, 0.37)
-ready:SetVertexColor(0.75, 0.62, 0.28)
-local needle, needle2 = Sprite(6, "pointer", 92, 94, 663), Sprite(6, "pointer", 92, 720, 663)
-do
-  local l, t, _, bo, r = needle2:GetTexCoord()
-  if r then needle2:SetTexCoord(r, l, t, bo) end
+At(shine, OX, 610)
+local dish = Sprite(4, "dish1", 350, OX, 615)
+local flash = Sprite(6, "puff", 760, OX, 600)
+flash:SetBlendMode("ADD")
+flash:SetAlpha(0)
+local fly = {}
+for i = 1, 4 do
+  local t = H.layer[7]:CreateTexture(nil, "ARTWORK")
+  t:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+  t:Hide()
+  fly[i] = t
 end
 
--- the three rings
-local rings, socket = {}, {}
-for i, name in ipairs({ "Heat", "Add", "Stir" }) do
-  local b = CreateFrame("Button", "Hearthcraft" .. name, H.layer[6])
-  b:SetSize(112 * SCALE, 112 * SCALE)
-  At(b, SOCKET[i], SY)
-  b:RegisterForClicks("LeftButtonDown")
-  b.glow = Sprite(5, "dot", 92, SOCKET[i], SY)
-  b.glow:SetVertexColor(1, 0.8, 0.37)
-  b.label = Text(H.layer[7], 15)
-  At(b.label, SOCKET[i], 850)
-  b.label:SetText(name)
-  socket[i] = b
-end
-local bellows, spoonIcon = Sprite(6, "bellows", 78, SOCKET[1], SY), Sprite(6, "ladle", 76, SOCKET[3], SY)
-local nextIcon = H.layer[6]:CreateTexture(nil, "ARTWORK")
-nextIcon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-nextIcon:SetSize(66 * SCALE, 66 * SCALE)
-At(nextIcon, SOCKET[2], SY)
-local ring = Sprite(7, "ring", 120, SOCKET[2], SY)
-local beads = {}
-for i = 1, 24 do
-  local a = math.pi / 2 - (i - 0.5) / 24 * 2 * math.pi
-  beads[i] = Sprite(6, "dot", 13, SOCKET[3] + cos(a) * 52, SY - sin(a) * 52)
-end
-
-local puffs = {}
-for i = 1, 22 do
-  puffs[i] = Sprite(5, "puff", 60)
-  puffs[i]:Hide()
-end
-local function Puff(x, y, a)
-  for _, p in ipairs(puffs) do
-    if not p.life then p.life, p.x, p.y, p.a, p.s = 0, x, y, a or 1, random() p:Show() return end
-  end
-end
-
-local flash = Text(H.layer[7], 24)
-flash:Hide()
-local function Flash(text, good) flash:SetText(text) flash.left = 1.1 if good then flash:SetTextColor(1, 0.91, 0.54) else flash:SetTextColor(1, 0.62, 0.48) end flash:Show() end
+local puffs, sparks = {}, {}
+for i = 1, 24 do puffs[i] = Sprite(5, "puff", 60) puffs[i]:Hide() end
+for i = 1, 14 do sparks[i] = Sprite(5, "dot", 5) sparks[i]:SetBlendMode("ADD") sparks[i]:Hide() end
+local function Free(list) for _, p in ipairs(list) do if not p.life then p.life, p.s = 0, random() p:Show() return p end end end
+local function Puff(x, y, dark) local p = Free(puffs) if p then p.x, p.y, p.dark = x, y, dark end end
 
 local go = CreateFrame("Button", nil, H.layer[6])
 go:SetSize(262 * SCALE, 66 * SCALE)
@@ -305,212 +303,85 @@ local function Go(text, enabled)
   if enabled then go:Enable() go.text:SetTextColor(1, 0.87, 0.56) else go:Disable() go.text:SetTextColor(0.62, 0.51, 0.36) end
 end
 
--- ---- the first time -------------------------------------------------------------------------------------------------------
--- the kitchen waits and says what to do, once for each thing and never again
-local COACH = {
-  bel = { "The fire is too low", "Click the bellows until the left pointer stands in the golden field." },
-  add = { "In with it!", "The ring touches the rim. Click the ingredient in the middle." },
-  stir = { "Now stir it in", "Click the spoon on the right. It stirs once around and its ring turns green." },
-  off = { "It is done", "Click the button below to take the pot off the fire." },
-}
-local coach = CreateFrame("Frame", nil, H.layer[7])
-coach:SetSize(660 * SCALE, 118 * SCALE)
-At(coach, 407, 262)
-coach:SetFrameLevel(f:GetFrameLevel() + 12)
-coach:SetBackdrop({ bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background", edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border", tile = true, tileSize = 32, edgeSize = 20,
-  insets = { left = 5, right = 5, top = 5, bottom = 5 } })
-coach.a = Text(coach, 18)
-coach.a:SetPoint("TOP", 0, -14)
-coach.b = coach:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-coach.b:SetPoint("TOP", 0, -36)
-coach.b:SetWidth(620 * SCALE)
-coach:Hide()
-local wait
-local function Learned() HearthcraftDB = HearthcraftDB or {} HearthcraftDB.learned = HearthcraftDB.learned or {} return HearthcraftDB.learned end
-local function Teach(w)
-  if wait or Learned()[w] then return end
-  wait = w
-  coach.a:SetText(COACH[w][1])
-  coach.b:SetText(COACH[w][2])
-  coach:Show()
-end
-local function Did(w)
-  Learned()[w] = true
-  if wait == w then wait = nil coach:Hide() end
-end
-
--- ---- hands ----------------------------------------------------------------------------------------------------------------
-local function Pump()
-  if S.mode ~= "cook" or (wait and wait ~= "bel") then return end
-  if S.heat + S.push + 0.13 > S.zone - WID * 0.5 then Did("bel") end
-  S.push, pumpA = S.push + 0.13, 1
-end
-local function Into(v, word)
-  local id = S.pot[S.cue.i]
-  tinsert(S.marks, v)
-  S.cue, S.mix, S.zone = nil, min(S.mix, 0.42), Wants(id)
-  Flash(word, v > 0.5)
-  fall:SetTexture(GetItemIcon(id))
-  fall.t = 0
-  fall:Show()
-end
-local function Add()
-  if S.mode ~= "cook" or not S.cue or (wait and wait ~= "add") then return end
-  local d = abs(S.cue.t - 1)
-  local v = d < 0.09 and 1 or d < 0.2 and 0.7 or d < 0.36 and 0.4 or 0.15
-  if v > 0.5 then Did("add") end
-  PlaySound("igMainMenuOptionCheckBoxOn")
-  Into(v, v == 1 and "Perfect!" or v == 0.7 and "Good" or S.cue.t < 1 and "Too early" or "Late")
-end
-local function Stir()
-  if S.mode ~= "cook" or (wait and wait ~= "stir") or ladle > 0.3 then return end
-  ladle = 1.15
-end
-socket[1]:SetScript("OnClick", Pump)
-socket[2]:SetScript("OnClick", Add)
-socket[3]:SetScript("OnClick", Stir)
-local TIPS = { "Bellows: each push makes the fire hotter. It cools down by itself.", "The next ingredient goes in when the ring touches the rim.", "Stir, before the green ring runs out: unstirred food cooks slowly, then it burns." }
-for i, b in ipairs(socket) do
-  b:SetScript("OnEnter", function(self) if S.mode == "cook" then return end GameTooltip:SetOwner(self, "ANCHOR_RIGHT") GameTooltip:AddLine(TIPS[i] .. " Key " .. i .. ".", 1, 1, 1, true) GameTooltip:Show() end)
-  b:SetScript("OnLeave", function() GameTooltip:Hide() end)
-end
-local pot = CreateFrame("Button", nil, H.layer[6])
-pot:SetSize(250 * SCALE, 200 * SCALE)
-At(pot, 411, 512)
-pot:RegisterForClicks("LeftButtonDown")
-pot:SetScript("OnClick", Stir)
-pot:SetScript("OnEnter", function(self)
-  if S.mode ~= "done" or not S.entry then return end
+-- what came out tells about itself
+local bowl = CreateFrame("Button", nil, H.layer[6])
+bowl:SetSize(340 * SCALE, 290 * SCALE)
+At(bowl, OX, 615)
+bowl:SetScript("OnEnter", function(self)
+  if not S.entry then return end
   GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
   GameTooltip:SetHyperlink("item:" .. S.entry)
   GameTooltip:Show()
 end)
-pot:SetScript("OnLeave", function() GameTooltip:Hide() end)
-
--- 1, 2 and 3 belong to the kitchen while something is on the fire
-local function Keys(mine)
-  if InCombatLockdown() then return end
-  ClearOverrideBindings(f)
-  if mine then for i, name in ipairs({ "Heat", "Add", "Stir" }) do SetOverrideBindingClick(f, true, tostring(i), "Hearthcraft" .. name) end end
-end
+bowl:SetScript("OnLeave", function() GameTooltip:Hide() end)
+bowl:SetScript("OnClick", function()
+  local _, link = GetItemInfo(S.entry or 0)
+  if link and IsShiftKeyDown() then ChatEdit_InsertLink(link) end
+end)
 
 -- ---- from one part to the next ------------------------------------------------------------------------------------------------
 function H.Fresh()
   wipe(S)
   S.mode, S.pot, S.n = "mix", {}, 1
-  wait = nil
-  coach:Hide()
   GameTooltip:Hide()
   Redraw()
 end
 
-function H.on.COOKING(secs)
+function H.on.COOKING(_, _, new, burnt)
   if S.mode ~= "ask" then return end
-  S.mode, S.secs = "cook", tonumber(secs) or 16
-  S.heat, S.push, S.done, S.burn, S.boil, S.mix, S.good, S.smooth, S.time, S.body = 0.18, 0, 0, 0, 0, 1, 0, 0, 0, 0
-  S.marks, S.cues, S.cue = {}, {}, nil
-  S.zone = Wants(S.pot[1])
-  show = S.zone
-  local n = #S.pot
-  for i = 1, n do S.cues[i] = { i = i, at = i == 1 and 0.02 or 0.02 + (i - 1) * 0.62 / (n - 1) * (n == 2 and 0.6 or 1) + random() * 0.04 } end
-  Keys(true)
+  S.mode, S.t, S.spin, S.body, S.char, S.new, S.burnt = "cook", 0, 0, 0, 0, new == "1", burnt == "1"
+  S.inside = {}
+  for i = 1, 4 do fly[i].t = nil fly[i]:Hide() end
+  for i, t in ipairs(bits) do
+    local id = S.pot[floor((i - 1) / 4) + 1]
+    t:Hide()
+    if id then Round(t, GetItemIcon(id)) end
+  end
   PlaySoundFile("Sound\\Spells\\FireNova.wav")
   Redraw()
 end
-
-local function Serve()
-  local t = max(1, S.time)
-  local heat, smooth, add = S.good / t, S.smooth / t, 0
-  for _, v in ipairs(S.marks) do add = add + v end
-  add = add / #S.pot
-  local d = S.done
-  local off = S.burn >= 1 and 0 or d < 0.8 and Clamp((d - 0.4) / 0.4) * 0.7 or d <= 0.95 and 1 or Clamp(1 - (d - 0.95) * 9)
-  local score = heat * 0.35 + add * 0.3 + smooth * 0.2 + off * 0.15 - S.burn * 0.25
-  local grade = (S.burn >= 1 or d >= 1.08) and 0 or score > 0.82 and 3 or score > 0.58 and 2 or 1
-  Did("off")
-  S.score = { heat, add, smooth, off }
-  S.mode = "wait"
-  Keys(false)
-  H.Ask("SERVE " .. grade)
-  H.Say("Off the fire.", "")
-  Redraw()
-end
-H.Serve = Serve
 
 function H.on.KIN(list)
   for id, base in list:gmatch("(%d+):(%d+)") do kin[tonumber(id)] = tonumber(base) end
   if f:IsShown() and S.mode == "mix" then Redraw() end
 end
 
-function H.on.WAIT() if S.mode == "wait" then H.Say("It still simmers...", "Nobody has a name for this dish yet.") end end
-
 function H.on.FAIL(why)
-  local before = S.mode
-  if before == "cook" or before == "wait" or before == "ask" then
-    Keys(false)
-    S.mode, S.score = "mix", nil
-    wait = nil
-    coach:Hide()
-  end
+  if S.mode ~= "done" then S.mode = "mix" end
   S.word, S.trouble = why, true
   if not f:IsShown() then UIErrorsFrame:AddMessage(why, 1, 0.5, 0.3) end
   Redraw()
 end
 
-function H.on.DONE(entry, count, grade, saved, fresh, word)
-  if S.mode == "cook" then Keys(false) end
-  S.mode, S.entry, S.count, S.grade, S.saved, S.fresh, S.word = "done", tonumber(entry), tonumber(count) or 1, tonumber(grade) or 0, tonumber(saved) or 0, fresh == "1", word
-  S.pop = 0
-  wait = nil
-  coach:Hide()
-  PlaySound(S.grade == 0 and "igQuestFailed" or S.grade == 3 and "LEVELUPSOUND" or "igQuestLogOpen")
-  dish:Art("dish" .. S.grade)
+function H.on.DONE(entry, count, quality, fresh, word)
+  S.mode, S.entry, S.count, S.quality, S.fresh, S.word = "done", tonumber(entry), tonumber(count) or 1, tonumber(quality) or 0, fresh == "1", word
+  S.pop, flare = 0, 1
+  PlaySound(S.quality == 0 and "igQuestFailed" or S.quality >= 4 and "LEVELUPSOUND" or "igQuestLogOpen")
+  dish:Art("dish" .. min(S.quality, 3))
   Redraw()
 end
 
 go:SetScript("OnClick", function()
   if S.mode == "mix" then
-    S.mode, S.word, S.trouble = "ask", nil, nil
+    S.mode, S.word, S.trouble, S.t = "ask", nil, nil, 0
     H.Ask("COOK " .. (S.dish and S.dish.key or "-") .. " " .. S.n .. (S.dish and "" or " " .. table.concat(S.pot, " ")))
     Redraw()
-  elseif S.mode == "cook" then
-    if not wait or wait == "off" then Serve() end
   elseif S.mode == "done" then
-    PlaySound("igBackPackClose")
+    PlaySound("igMainMenuOptionCheckBoxOn")
     H.Fresh()
   end
 end)
-go:SetScript("OnEnter", function(self) if self:IsEnabled() == 1 then self.text:SetTextColor(1, 1, 0.85) end end)
-go:SetScript("OnLeave", function(self) if self:IsEnabled() == 1 then self.text:SetTextColor(1, 0.87, 0.56) end end)
-
--- how it went, in the tray
-local bars = {}
-for i, name in ipairs({ "Heat", "Adding", "Stirring", "Off in time" }) do
-  local b = CreateFrame("StatusBar", nil, H.tray)
-  b:SetSize(120, 11)
-  b:SetPoint("BOTTOMLEFT", 100 + (i - 1) % 2 * 215, 36 - floor((i - 1) / 2) * 17)
-  b:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
-  b:SetStatusBarColor(0.85, 0.6, 0.2)
-  b:SetMinMaxValues(0, 1)
-  local back = b:CreateTexture(nil, "BACKGROUND")
-  back:SetAllPoints()
-  back:SetTexture(0.1, 0.05, 0.03, 0.9)
-  local t = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  t:SetPoint("RIGHT", b, "LEFT", -6, 0)
-  t:SetText(name)
-  bars[i] = b
-end
 
 -- ---- what stands still between two moments ----------------------------------------------------------------------------------------
+local WORD = { [0] = "Burnt", "Common", "Uncommon", "Rare", "Epic", "Legendary" }
 function Redraw()
   local mode = S.mode
   local mix = mode == "mix" or mode == "ask"
   S.n = Clamp(S.n or 1, 1, max(1, Most()))
   for i, p in ipairs(places) do
-    local id, inside = S.pot[i], mode == "done" or mode == "wait" or (S.marks and i <= #S.marks and mode == "cook")
+    local id, inside = S.pot[i], mode == "done" or mode == "cook" and S.inside[i]
     p.icon:SetTexture(id and GetItemIcon(id) or nil)
-    p.icon:SetVertexColor(inside and 0.4 or 1, inside and 0.4 or 1, inside and 0.4 or 1)
-    if id and inside then p.tick:Show() else p.tick:Hide() end
+    p.icon:SetAlpha(inside and 0.25 or 1)
   end
   Bags()
   for i, b in ipairs(bag) do
@@ -526,220 +397,159 @@ function Redraw()
     end
   end
   for _, x in ipairs({ less, more, most, many, why }) do if mix then x:Show() else x:Hide() end end
-  for i, b in ipairs(bars) do if mode == "done" and S.score then b:Show() b:SetValue(S.score[i]) else b:Hide() end end
-  H.title:SetText(mode == "done" and WORD[S.grade] or "Cooking")
+  local color = mode == "done" and (S.quality == 0 and { 0.7, 0.67, 0.63 } or { GetItemQualityColor(S.quality) })
+  H.title:SetText(mode == "done" and WORD[S.quality] or "Cooking")
+  if color then H.title:SetTextColor(color[1], color[2], color[3]) else H.title:SetTextColor(1, 0.87, 0.56) end
   if mix then
     many:SetText(S.n)
     local m = Most()
     if S.n > 1 then less:Enable() else less:Disable() end
     if S.n < m then more:Enable() most:Enable() else more:Disable() most:Disable() end
-    if S.dish then why:SetText(m < 1 and "|cffff8060not enough of it|r" or "portions, " .. Seconds() .. " sec.")
+    if S.dish then why:SetText(m < 1 and "|cffff8060not enough of it|r" or S.n == 1 and "portion" or "portions")
     elseif New() then why:SetText(H.invent and "a new dish, one portion" or "") else why:SetText("") end
-    local fine = mode == "mix" and ((S.dish and m >= 1) or (not S.dish and New() and H.invent))
-    Go(mode == "ask" and "..." or "Light the fire", fine)
-    if S.word then H.Say(S.trouble and "|cffff9070" .. S.word .. "|r" or S.word, S.trouble and "" or "One after another they go in. Click a place to take something out.")
+    Go(mode == "ask" and "..." or "Prepare", mode == "mix" and ((S.dish and m >= 1) or (not S.dish and New() and H.invent)))
+    if S.word then H.Say(S.trouble and "|cffff9070" .. S.word .. "|r" or S.word, "")
     elseif H.skilled == false then H.Say("You have never learned to cook.", "A cooking trainer in any city will show you.")
     elseif #bagList == 0 then H.Say("No ingredients in your bags.", "Anything one can eat or drink, spices, and dishes somebody cooked before.")
-    elseif #S.pot == 0 then H.Say("What goes in the pot tonight?", "Choose ingredients below, or a recipe from your cookbook.")
-    elseif S.dish then H.Say(S.dish.name, "One after another they go in. Click a place to take something out.")
+    elseif #S.pot == 0 then H.Say("What shall we cook?", "Choose one to four things below, or a recipe from your cookbook.")
+    elseif S.dish then H.Say(S.dish.name, "You know this recipe.")
     elseif not New() then H.Say("This is a finished dish already.", "Add something to it, and it may become something new.")
-    elseif #S.pot == 1 then H.Say("Nobody taught you a dish of only that.", "Light the fire and find out, or add up to three more.")
-    else H.Say("Nobody has cooked this before.", "Or nobody told you. Light the fire and find out.") end
+    else H.Say("Nobody has told you what comes of this.", "Prepare it and find out.") end
   elseif mode == "cook" then
-    Go("Off the fire", false)
-  elseif mode == "wait" then
     Go("...", false)
+    H.Say(S.new and "Something new is simmering..." or S.dish and S.dish.name or "It simmers.",
+      S.new and "Nobody has cooked this before." or S.n > 1 and S.n .. " portions" or "")
   elseif mode == "done" then
-    Go(S.grade > 0 and "Into the bag" or "Clean the pot", true)
+    Go(S.quality > 0 and "Into the bag" or "Clean the pot", true)
     local name = GetItemInfo(S.entry)
     S.named = name ~= nil
-    local color = S.grade == 3 and "|cffc77dff" or S.grade == 2 and "|cff4be36a" or S.grade == 1 and "|cffffffff" or "|cffb3aaa2"
-    H.Say(color .. (name or "...") .. (S.count > 1 and " x " .. S.count or "") .. "|r",
-      S.word and S.word ~= "" and S.word or S.saved > 0 and "You could save " .. S.saved .. ", plain ones." or S.fresh and "|cffffff00A new recipe for your cookbook!|r" or
-      S.grade == 3 and "They will talk about this one." or S.grade == 0 and "It was something, once." or "")
+    H.Say(string.format("|cff%02x%02x%02x", color[1] * 255, color[2] * 255, color[3] * 255) .. (name or "...") .. (S.count > 1 and " x " .. S.count or "") .. "|r",
+      S.word and S.word ~= "" and S.word or S.fresh and "|cffffff00A new recipe for your cookbook!|r" or S.quality >= 4 and "They will talk about this one." or "")
   end
-  -- the picture: pot and fire, or the bowl
-  local bowl = mode == "done"
-  for i = 0, 3 do
-    if bowl then pots[i]:Hide() fire[i]:Hide() front[i]:Hide() else pots[i]:Show() fire[i]:Show() front[i]:Show() end
+  if mode == "done" then dish:Show() shine:Show() bowl:Show() else dish:Hide() shine:Hide() bowl:Hide() end
+  for i = 0, 2 do if mode == "done" then pots[i]:Hide() else pots[i]:Show() end end
+  if mode ~= "cook" then
+    for _, t in ipairs(bits) do t:Hide() end
+    for _, t in ipairs(bubbles) do t:Hide() end
+    for _, t in ipairs(fly) do t.t = nil t:Hide() end
+    spoon:Hide()
+    rim:Hide()
+  else
+    rim:Show()
   end
-  if bowl then dish:Show() shine:Show() pot:SetFrameLevel(f:GetFrameLevel() + 8) else dish:Hide() shine:Hide() end
 end
 H.Redraw = Redraw
 
 -- ---- time -------------------------------------------------------------------------------------------------------------------------------
-local function Step(dt)
-  if wait and wait ~= "stir" then ladle = 0 end
-  if ladle > 0 then
-    ladle, spin = ladle - dt, spin + dt * 9
-    S.mix, S.boil, S.heat = Clamp(S.mix + dt), Clamp(S.boil - dt * 1.8), Clamp(S.heat - dt * 0.02)
-    if S.mix > 0.96 then Did("stir") end
-    if random() < dt * 8 then Puff(340 + random() * 140, 480) end
+local function Simmer(dt)
+  S.t = S.t + dt
+  for i, id in ipairs(S.pot) do
+    local t = fly[i]
+    if not S.inside[i] and S.t > 0.2 + (i - 1) * 0.42 then
+      S.inside[i], t.t = true, 0
+      places[i].icon:SetAlpha(0.25)
+      t:SetTexture(GetItemIcon(id))
+      t:Show()
+    end
+    if t.t then
+      t.t = t.t + dt * 2
+      if t.t >= 1 then
+        t.t = nil
+        t:Hide()
+        for k = i * 4 - 3, i * 4 do bits[k]:Show() end
+        for _ = 1, 4 do Puff(OX - 50 + random() * 100, OY - 10) end
+        PlaySound("igMiniMapZoomIn")
+      else
+        At(t, places[i].x + (OX - places[i].x) * t.t, 267 + (OY - 267) * t.t - sin(t.t * 3.14) * 40)
+        t:SetSize((86 - t.t * 30) * SCALE, (86 - t.t * 30) * SCALE)
+      end
+    end
   end
-  if S.heat < S.zone - WID and not S.cue then Teach("bel") end
-  if wait and wait ~= "bel" then return end
-  local p = S.push * min(1, dt * 5)
-  S.push = S.push - p
-  if wait then S.heat = Clamp(S.heat + p, 0.03, 1) return end
-  S.time = S.time + dt
-  -- while a ring closes nothing else needs a hand
-  S.heat = Clamp(S.heat + p - dt * (0.03 + S.heat * 0.05) * (S.cue and 0.3 or 1) + sin(T * 1.7) * dt * 0.02, 0.03, 1)
-  local high = S.zone + WID
-  local fine, hot, dry, marks = S.heat > S.zone - WID and S.heat < high, S.heat >= high, S.mix <= 0.03, #S.marks
-  if fine then S.good = S.good + dt end
-  if S.mix > 0.2 then S.smooth = S.smooth + dt end
-  S.done = S.done + dt / S.secs * 0.87 * (fine and 1 or hot and 1.12 or 0.42) * (S.mix > 0.2 and 1 or 0.45)
-  if S.cue then S.done = min(S.done, 0.74) end       -- not done before everything is in it
-  S.body = S.body + (marks / #S.pot - S.body) * min(1, dt * 2)
-  S.boil = Clamp(S.boil + dt * (S.heat > high + 0.05 and 0.8 or -0.7))
-  if S.boil >= 1 then S.burn = S.burn + dt * 0.16 end
-  if marks > 0 and not S.cue then S.mix = Clamp(S.mix - dt / 10) end
-  if dry then S.burn = S.burn + dt * 0.075 end
-  if S.done > 0.97 then S.burn = S.burn + dt * 0.22 end
-  if marks > 0 and not S.cue and S.mix < 0.4 then Teach("stir") end
-  if S.cue then
-    S.cue.t = S.cue.t + dt / 1.8
-    if S.cue.t >= 0.97 then Teach("add") end
-    if S.cue.t > 1.4 then Into(0, "Too late") end
-  elseif S.cues[1] and S.done >= S.cues[1].at then
-    S.cue = tremove(S.cues, 1)
-    S.cue.t = 0
-    PlaySound("igMiniMapZoomIn")
+  if S.t > #S.pot * 0.42 + 0.5 then
+    S.spin, S.body = S.spin + dt * 2.1, Clamp(S.body + dt * 0.4)
+    if not spoon:IsShown() then spoon:Show() end
+    spoon:SetAlpha(Clamp(S.spin * 1.5))
+    At(spoon, OX + cos(S.spin) * 58 + 62, OY + sin(S.spin) * 26 - 64)
   end
-  if S.done >= 0.85 and not S.cue then Teach("off") end
-  if #S.marks ~= S.shown then
-    S.shown = #S.marks
-    for i, pl in ipairs(places) do if i <= S.shown then pl.tick:Show() pl.icon:SetVertexColor(0.4, 0.4, 0.4) end end
+  if S.burnt and S.t > 2.4 then S.char = Clamp(S.char + dt * 0.6) end
+  for k, t in ipairs(bits) do
+    if t:IsShown() then
+      local i, n = floor((k - 1) / 4) + 1, (k - 1) % 4
+      local a, r = n * 1.57 + i * 0.5 + S.spin * (1 - 0.08 * n), 0.4 + 0.34 * ((n * 37 + i * 23) % 10) / 10
+      At(t, OX + cos(a) * RX * r, OY + 6 + sin(a) * RY * r + sin(T * 3 + n * 2 + i) * 2)
+      local c = S.body * 0.5
+      if S.char > 0 then t:SetVertexColor(1 - S.char * 0.7, 1 - S.char * 0.78, 1 - S.char * 0.82) else t:SetVertexColor(1, 1 - c * 0.24, 1 - c * 0.7) end
+    end
   end
-  local can = S.done >= 0.5 and not S.cue and #S.cues == 0
-  if can ~= S.can then S.can = can Go("Off the fire", can) end
-  H.Say(S.boil >= 1 and "It boils over! Stir!" or dry and "It sticks and burns! Stir!" or S.cue and "Next: " .. (GetItemInfo(S.pot[S.cue.i]) or "this") or
-    S.done >= 0.97 and "Off the fire, quick!" or S.done >= 0.8 and "Done! Take it off the fire." or S.mix < 0.22 and "Lumpy. It needs stirring." or
-    hot and "Too hot. Let the fire settle." or fine and "Smells good." or "The fire is too low.",
-    S.cue and "Click it when the ring touches the rim. (Key 2)" or "In the pot: " .. #S.marks .. " of " .. #S.pot .. (S.n > 1 and ", " .. S.n .. " portions" or ""))
-  if S.burn >= 1 or S.done >= 1.12 then Serve() end
+  for i, t in ipairs(bubbles) do
+    local q = (T * (0.9 + i % 3 * 0.3) + i * 0.37) % 1
+    local a, r = i * 2.4, 0.8 * (i * 7 % 10) / 10
+    t:Show()
+    t:SetAlpha(0.5 * (1 - q))
+    t:SetSize((6 + q * 18) * SCALE, (6 + q * 18) * SCALE)
+    t:Go(OX + cos(a) * RX * r, OY + 4 + sin(a) * RY * r)
+  end
 end
 
 local function Draw(dt)
   local mode = S.mode
-  local cook, bowl = mode == "cook", mode == "done"
-  local heat = cook and S.heat or (mode == "wait" or bowl) and 0.25 or 0.06
-  glow:SetAlpha(Clamp(0.2 + heat * 0.55 + sin(T * 9) * 0.03))
-  if not bowl then
-    local v = Clamp(heat * 3.4 - 0.2, 0, 3)
-    local a = floor(v)
-    local grow = 1 + sin(T * 11) * 0.012 + sin(T * 17) * 0.01
-    for i = 0, 3 do
-      local al = i == a and 1 or i == a + 1 and v - a or 0
-      fire[i]:SetAlpha(al)
-      front[i]:SetAlpha(al)
-      if al > 0 then
-        local h = fire[i].h * grow
-        fire[i]:SetHeight(h * SCALE)
-        fire[i]:Go(407, 694 - h / 2)
-      end
-    end
-    local shake = cook and S.boil > 0.5 and sin(T * 40) * 1.6 or 0
-    local boil, burn, body = cook and S.boil or 0, (cook or mode == "wait") and S.burn or 0, (cook or mode == "wait") and S.body or 0
-    pots[1]:SetAlpha(body)
-    pots[2]:SetAlpha(Clamp(boil * 1.4 - 0.3) * body)
-    pots[3]:SetAlpha(Clamp(burn * 1.1 - 0.15))
-    for i = 0, 3 do pots[i]:Go(411 + shake, 512) end
-  else
-    S.pop = min(1, (S.pop or 0) + dt * 3)
-    local w = 290 * (0.7 + 0.3 * sin(S.pop * 1.9) / 0.946) * SCALE
+  local cook, done = mode == "cook", mode == "done"
+  heat = heat + ((cook and 2.3 or 0.55) - heat) * min(1, dt * 2)
+  glow:SetAlpha(Clamp(0.16 + heat * 0.2 + sin(T * 9) * 0.03))
+  Burn(not done)
+  if cook then Simmer(dt) elseif mode == "ask" then
+    S.t = (S.t or 0) + dt
+    if S.t > 12 then S.mode, S.word, S.trouble = "mix", "The realm does not answer.", true Redraw() end
+  end
+  pots[1]:SetAlpha(cook and S.body * 0.85 or 0)
+  pots[2]:SetAlpha(cook and S.char or 0)
+  breath:SetAlpha(cook and S.new and S.t > #S.pot * 0.42 + 1 and 0.12 + 0.3 * (0.5 + 0.5 * sin(T * 3.2)) or 0)
+  if done then
+    S.pop = min(1, S.pop + dt * 3)
+    local w = 350 * (0.7 + 0.3 * sin(S.pop * 1.9) / 0.946) * SCALE
     dish:SetSize(w, w * 223 / 254)
-    local s = (S.grade >= 2 and 520 + 50 * sin(T * 2) or 1) * SCALE
+    local q = S.quality
+    local s = (q >= 2 and 600 + 50 * sin(T * 2) or 1) * SCALE
     shine:SetSize(s, s)
-    shine:SetAlpha(S.grade == 3 and 0.7 or S.grade == 2 and 0.35 or 0)
-    if S.grade == 3 then shine:SetVertexColor(1, 0.82, 0.45) else shine:SetVertexColor(0.7, 1, 0.6) end
+    shine:SetAlpha(q >= 2 and 0.3 + q * 0.11 or 0)
+    if q >= 2 then shine:SetVertexColor(GetItemQualityColor(q)) end
     if not S.named and GetItemInfo(S.entry) then Redraw() end
   end
-  if cook and ladle > 0 then
-    spoon:Go(455 + cos(spin) * 44, 438 + sin(spin) * 20)
-    spoon:Show()
-    rim:Show()
-  else
-    spoon:Hide()
-    rim:Hide()
+  if flare > 0 then
+    flare = max(0, flare - dt * 1.8)
+    if S.quality and S.quality > 0 then flash:SetVertexColor(GetItemQualityColor(S.quality)) else flash:SetVertexColor(0.3, 0.2, 0.15) end
+    flash:SetAlpha(flare * 0.9)
   end
-  if fall.t then
-    fall.t = fall.t + dt * 2.6
-    if fall.t >= 1 then fall.t = nil fall:Hide() for _ = 1, 4 do Puff(360 + random() * 100, 475) end
-    else
-      local e = fall.t * fall.t
-      At(fall, 408, 340 + e * 130)
-      fall:SetAlpha(fall.t > 0.85 and (1 - fall.t) / 0.15 or 1)
-    end
-  end
-  -- gauges
-  show = show + ((S.zone or 0.5) - show) * min(1, dt * 2)
-  if cook then field:Span(show - WID, show + WID) else field:Hide() end
-  needle:Go(94, GY(cook and S.heat or 0))
-  ready:Span(0.8, 0.95)
-  local d = (cook or mode == "wait") and S.done or 0
-  done:Span(0.015, min(d, 0.985))
-  if d > 0.95 then done:SetVertexColor(0.55, 0.08, 0.06) else done:SetVertexColor(0.8, 0.52, 0.16) end
-  needle2:Go(720, GY(d))
-  -- the rings
-  local cue, pulse = cook and S.cue, 0.55 + 0.45 * sin(T * 8)
-  local low = cook and S.heat < S.zone - WID and (not wait or wait == "bel")
-  local thick = cook and (S.mix < 0.22 or S.boil > 0.6 or wait == "stir") and (not wait or wait == "stir")
-  socket[1].glow:SetAlpha(low and 0.6 * pulse or 0)
-  socket[2].glow:SetAlpha(cue and 0.45 or 0)
-  socket[3].glow:SetAlpha(thick and 0.6 * pulse or 0)
-  pumpA = max(0, pumpA - dt * 3.2)
-  bellows:SetHeight(78 * SCALE * (1 - 0.25 * sin(pumpA * 3.14)))
-  bellows:SetAlpha(cook and 1 or 0.6)
-  spoonIcon:SetAlpha(cook and ladle > 0 and 0 or cook and 1 or 0.6)
-  local id = mode == "mix" and S.pot[1] or cook and S.pot[cue and cue.i or #S.marks + 1]
-  if id then
-    if nextIcon.id ~= id then nextIcon.id = id nextIcon:SetTexture(GetItemIcon(id)) end
-    nextIcon:SetAlpha(cue and 1 or 0.45)
-    nextIcon:Show()
-  else
-    nextIcon:Hide()
-  end
-  if cue then
-    local r = 60 + max(-14, (1 - cue.t) * 85)
-    local near = abs(cue.t - 1) < 0.09
-    ring:SetSize(r * 2.1 * SCALE, r * 2.1 * SCALE)
-    if near then ring:SetVertexColor(1, 1, 1) else ring:SetVertexColor(1, 0.81, 0.3) end
-    ring:Show()
-  else
-    ring:Hide()
-  end
-  local lit = cook and S.mix * 24 or 0
-  local r, g, b = 0.49, 0.88, 0.42
-  if cook and S.mix <= 0.22 then r, g, b = 1, 0.35, 0.23 elseif cook and S.mix <= 0.5 then r, g, b = 0.94, 0.75, 0.25 end
-  for i, x in ipairs(beads) do
-    if i - 0.5 <= lit then x:SetVertexColor(r, g, b) x:SetAlpha(1) else x:SetVertexColor(0.1, 0.05, 0.03) x:SetAlpha(cook and 0.8 or 0) end
-  end
-  if cook and S.done >= 0.8 and S.can then go.text:SetTextColor(1, 0.8 + 0.2 * pulse, 0.4 + 0.5 * pulse) end
-  -- steam and words
-  if (cook and random() < dt * (3 + S.heat * 12)) or (bowl and S.grade > 0 and random() < dt * 4) then Puff(345 + random() * 120, bowl and 500 or 470) end
+  -- steam, smoke and sparks
+  if random() < dt * (cook and 12 or done and S.quality > 0 and 4 or mode == "mix" and 1.5 or 0) then Puff(OX - 90 + random() * 180, OY - 14) end
+  if (cook and S.char > 0.1 or done and S.quality == 0) and random() < dt * 8 then Puff(OX - 90 + random() * 180, OY, true) end
   for _, x in ipairs(puffs) do
     if x.life then
-      x.life = x.life + dt * 0.7
+      x.life = x.life + dt * 0.65
       if x.life >= 1 then x.life = nil x:Hide()
       else
-        x:Go(x.x + sin(x.life * 5 + x.s * 6) * 10, x.y - x.life * 120)
-        local w = (26 + x.life * 74) * SCALE
+        x:Go(x.x + sin(x.life * 5 + x.s * 6) * 12, x.y - x.life * 145)
+        local w = (30 + x.life * 80) * SCALE
         x:SetSize(w, w)
-        if cook and S.burn > 0.4 then x:SetVertexColor(0.2, 0.16, 0.15) x:SetAlpha(0.6 * (1 - x.life)) else x:SetVertexColor(1, 0.97, 0.92) x:SetAlpha(0.32 * (1 - x.life) * x.a) end
+        if x.dark then x:SetVertexColor(0.2, 0.16, 0.15) x:SetAlpha(0.6 * (1 - x.life)) else x:SetVertexColor(1, 0.97, 0.92) x:SetAlpha(0.32 * (1 - x.life)) end
       end
     end
   end
-  if flash.left then
-    flash.left = flash.left - dt
-    if flash.left <= 0 then flash.left = nil flash:Hide() else At(flash, 407, 700 - (1.1 - flash.left) * 40) flash:SetAlpha(min(1, flash.left * 2)) end
+  if not done and random() < dt * heat * 6 then
+    local x = Free(sparks)
+    if x then x.x, x.y, x.up = OX - 95 + random() * 190, 735 + random() * 50, 110 + random() * 150 x:SetVertexColor(1, 0.45 + random() * 0.3, 0.2) end
+  end
+  for _, x in ipairs(sparks) do
+    if x.life then
+      x.life = x.life + dt * 1.3
+      if x.life >= 1 then x.life = nil x:Hide() else x:Go(x.x + sin(T * 7 + x.s * 9) * 9, x.y - x.life * x.up) x:SetAlpha(1 - x.life) end
+    end
   end
 end
 
 f:SetScript("OnUpdate", function(_, dt)
   dt = min(dt, 0.1)
   T = T + dt
-  if S.mode == "cook" then Step(dt) end
   Draw(dt)
 end)
 
@@ -748,30 +558,10 @@ f:SetScript("OnShow", function()
   PlaySound("igCharacterInfoOpen")
   H.Ask("HELLO")
   H.Ask("BOOK")
-  if S.mode ~= "wait" then H.Fresh() end
+  if S.mode ~= "cook" and S.mode ~= "ask" then H.Fresh() end   -- a pot on the fire simmers on while nobody looks
+  if not (HearthcraftDB and HearthcraftDB.nobook) then H.ShowBook() end
 end)
-f:SetScript("OnHide", function()
-  PlaySound("igCharacterInfoClose")
-  if S.mode == "cook" then
-    Keys(false)
-    H.Ask("LEAVE " .. (#S.marks > 0 and 1 or 0))
-    S.mode = #S.marks > 0 and "wait" or "mix"     -- what was in the pot burns; the realm says what is left
-  elseif S.mode == "ask" then
-    H.Ask("LEAVE 0")
-    S.mode = "mix"
-  end
-end)
+f:SetScript("OnHide", function() PlaySound("igCharacterInfoClose") end)
 local ev = CreateFrame("Frame")
-ev:RegisterEvent("PLAYER_REGEN_DISABLED")
 ev:RegisterEvent("BAG_UPDATE")
-ev:SetScript("OnEvent", function(_, event)
-  if event == "BAG_UPDATE" then
-    if f:IsShown() and S.mode == "mix" then Redraw() end
-  elseif S.mode == "cook" then       -- a fight comes first; the pot can wait
-    ClearOverrideBindings(f)
-    H.Ask("FLEE")
-    S.mode = "mix"
-    f:Hide()
-  end
-end)
-S.n = 1
+ev:SetScript("OnEvent", function() if f:IsShown() and S.mode == "mix" then Redraw() end end)

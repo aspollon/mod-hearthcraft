@@ -1,18 +1,17 @@
-// mod-hearthcraft: professions done by hand. The first one is cooking: a round over the fire in the add-on's window, for
-// the recipes a cook has learned and for mixtures nobody ever tried. How well it goes decides how good the food is.
+// mod-hearthcraft: professions with a window of their own. The first one is cooking: one to four things go into a pot, for
+// the recipes a cook has learned and for mixtures nobody ever tried.
 //
-// What the realm does: it knows which things are ingredients (whatever a cooking recipe of the game asks for), which
-// recipes a hero has, takes the ingredients when a round is over and hands out the food. What the window does: the round
-// itself. It only reports how it went; the realm checks that it could have been that quick.
+// The window only says what goes in. The realm knows which things are ingredients and which recipes a hero has, lets the
+// pot simmer, takes the ingredients and hands out the food.
 //
-// Better food is an item of its own: a copy of the plain one with a number from FIRST_ENTRY on, served through the core's
+// An invented dish is an item of its own: a copy of a real one with a number from FIRST_ENTRY on, served through the core's
 // hook for runtime templates (LocalLevelScaling::ScaledItemTemplateOwner; the owner before us still gets everything
-// else). The client learns the Item.dbc row from SMSG_PATCH_ITEM, as with CoA's own scaled items. When such food is
-// eaten, its effects are raised as they are calculated, so no new spells are needed.
+// else). The client learns the Item.dbc row from SMSG_PATCH_ITEM, as with CoA's own scaled items. How good it is was
+// decided by the realm when it was found, and stays with the recipe. When such food is eaten, its effects are raised as
+// they are calculated, so no new spells are needed.
 //
-// Mixtures nobody tried are named and described by the language model of mod-ollama-chat-coa, asked while the pot is
-// still on the fire. Their effect is that of a real dish, so its tooltip is right. Without a model only learned recipes
-// can be cooked.
+// Mixtures nobody tried are named and described by the language model of mod-ollama-chat-coa, asked while the pot simmers.
+// Their effect is that of a real dish, so its tooltip is right. Without a model only learned recipes can be cooked.
 //
 // Threads: chat runs inside map updates, the model answers on a worker. Both only leave a note; everything else happens in
 // the world update. What eating does runs in map updates and keeps to g_mealLock.
@@ -48,6 +47,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <map>
 #include <memory>
@@ -70,13 +70,16 @@ namespace
     uint16 constexpr SMSG_PATCH_ITEM_ROW = 0x0932;
     uint32 constexpr MAX_IN = 4;
 
-    enum Grade : uint8 { BURNT, SIMPLE, FINE, MASTERFUL };
+    // how good a dish is: the realm's own colours of things. What a trainer teaches is always simple.
+    enum Grade : uint8 { BURNT, SIMPLE, FINE, RARE, EPIC, LEGENDARY };
 
     struct Cfg
     {
         bool on = true, cooking = true, needFire = false, invent = true;
-        uint32 base = 10, perThing = 3, perPortion = 1, portions = 20;
-        uint32 fine = 25, masterful = 50, longer = 2, saved = 50;
+        float simmer = 4.0f, perPortion = 0.5f;
+        uint32 portions = 20;
+        uint32 more[LEGENDARY + 1] = { 0, 0, 20, 45, 75, 110 };   // percent, by grade
+        uint32 longer = 2, fail = 20, luck = 100;
         uint32 waitSeconds = 90, perMinute = 6;
         std::string tone = "a warm, homely voice with a dry joke now and then";
     } g;
@@ -99,8 +102,6 @@ namespace
 
     bool Ours(uint32 entry) { return entry >= FIRST_ENTRY && entry <= LAST_ENTRY; }
 
-    std::string Percent(uint32 more) { return more == 25 ? "a quarter more" : more == 50 ? "half again as much" : std::to_string(more) + "% more"; }
-
     std::unique_ptr<ItemTemplate> Build(Dish const& d)
     {
         ItemTemplate const* donor = sObjectMgr->GetItemTemplate(d.donor);
@@ -110,17 +111,18 @@ namespace
         auto t = std::make_unique<ItemTemplate>(*donor);
         t->ItemId = d.entry;
         t->Name1 = d.name;
-        t->Quality = d.grade == MASTERFUL ? ITEM_QUALITY_EPIC : d.grade == FINE ? ITEM_QUALITY_UNCOMMON : ITEM_QUALITY_NORMAL;
+        t->Quality = std::clamp<uint32>(d.grade, ITEM_QUALITY_NORMAL, ITEM_QUALITY_LEGENDARY);
         // the green line below it is the client's own and shows what plain food does: here is what this one adds
-        std::string const more = d.grade == FINE ? "Fine: does " + Percent(g.fine) + " than it says." :
-            d.grade == MASTERFUL ? "Masterful: does " + Percent(g.masterful) + (g.longer > 1 ? ", and what it strengthens lasts " + (g.longer == 2 ? std::string("twice") : std::to_string(g.longer) + " times") + " as long." : ".") : "";
+        uint32 const percent = g.more[std::min<uint8>(d.grade, LEGENDARY)];
+        std::string const more = !percent ? "" : "Does " + std::to_string(percent) + "% more than it says" +
+            (d.grade >= EPIC && g.longer > 1 ? ", and what it strengthens lasts " + (g.longer == 2 ? std::string("twice") : std::to_string(g.longer) + " times") + " as long." : ".");
         t->Description = d.line + (d.line.empty() || more.empty() ? "" : " ") + more;
         if (look)
             t->DisplayInfoID = look->DisplayInfoID;
         t->StartQuest = 0; t->PageText = 0; t->MaxCount = 0; t->Area = 0; t->Map = 0; t->Duration = 0; t->HolidayId = 0;
         t->ItemLimitCategory = 0; t->ScriptId = 0; t->BuyPrice = 0; t->Bonding = NO_BIND;
         t->RequiredReputationFaction = 0; t->RequiredReputationRank = 0;
-        t->SellPrice = uint32(donor->SellPrice * (d.grade == MASTERFUL ? 1.5f : d.grade == FINE ? 1.25f : 1.0f));
+        t->SellPrice = uint32(donor->SellPrice * (1.0f + 0.25f * (std::max<uint8>(d.grade, SIMPLE) - SIMPLE)));
         t->Stackable = std::max<int32>(20, t->Stackable);
         t->Flags = ItemFlags(t->Flags & ~(ITEM_FLAG_HAS_LOOT | ITEM_FLAG_CONJURED));
         return t;
@@ -363,7 +365,7 @@ namespace
 
     // A mixture somebody found: the same things always give the same dish, for everyone on the realm. Its key is the sorted
     // numbers of its things, "2672+4537"; a recipe from a trainer is "s2538".
-    struct Found { uint32 donor = 0, look = 0, finder = 0; std::string by, name, line; };
+    struct Found { uint32 donor = 0, look = 0, finder = 0; uint8 quality = SIMPLE; std::string by, name, line; };
     std::map<std::string, Found> g_found;
     std::unordered_map<uint32, std::map<std::string, uint8>> g_known;    // hero -> recipe -> the best that came of it
     std::unordered_map<uint32, uint32> g_minute, g_asks;
@@ -377,21 +379,24 @@ namespace
         return out;
     }
 
-    // The dish of a recipe in the quality it came out in. A plain one from a trainer's recipe is the game's own item.
-    uint32 DishOf(std::string const& recipe, uint8 grade)
+    // How good a dish is belongs to its recipe: it was decided when somebody found it. What a trainer teaches is simple.
+    uint8 QualityOf(std::string const& recipe)
     {
+        auto it = recipe[0] == 's' ? g_found.end() : g_found.find(recipe);
+        return it == g_found.end() ? uint8(SIMPLE) : it->second.quality;
+    }
+
+    // The dish of a recipe. A trainer's is the game's own item.
+    uint32 DishOf(std::string const& recipe)
+    {
+        uint8 const grade = QualityOf(recipe);
         uint32 donor = 0, look = 0;
         std::string name, line;
         if (recipe[0] == 's')
         {
             auto it = g_bySpell.find(uint32(std::strtoul(recipe.c_str() + 1, nullptr, 10)));
             ItemTemplate const* t = it == g_bySpell.end() ? nullptr : sObjectMgr->GetItemTemplate(g_taught[it->second].product);
-            // only food gets better; a feast for a whole raid, or whatever else a recipe makes, stays as it is
-            SpellInfo const* food = t && t->Class == ITEM_CLASS_CONSUMABLE && t->Spells[0].SpellId > 0 ? sSpellMgr->GetSpellInfo(uint32(t->Spells[0].SpellId)) : nullptr;
-            if (grade <= SIMPLE || !food || !food->HasAura(SPELL_AURA_MOD_REGEN))
-                return t ? t->ItemId : 0;
-            donor = look = t->ItemId;
-            name = t->Name1;
+            return t ? t->ItemId : 0;
         }
         else
         {
@@ -450,10 +455,10 @@ namespace
         return { sum.begin(), sum.end() };
     }
 
-    // DISH key, item, best grade, T(aught) or F(ound), main ingredient, name, finder, "id:count:name;..."
+    // DISH key, item, quality, T(aught) or F(ound), main ingredient, name, finder, "id:count:name;..."
     void SendDish(Player* p, std::string const& recipe)
     {
-        uint32 const entry = DishOf(recipe, SIMPLE);
+        uint32 const entry = DishOf(recipe);
         ItemTemplate const* t = sObjectMgr->GetItemTemplate(entry);
         auto const need = NeedOf(recipe);
         if (!t || need.empty())
@@ -470,29 +475,27 @@ namespace
                 parts += (parts.empty() ? "" : ";") + std::to_string(item) + ":" + std::to_string(count) + ":" + Plain(x->Name1);
             }
         if (!main.empty() && main.back() == '\1') main.pop_back();
-        auto const& mine = g_known[p->GetGUID().GetCounter()];
-        auto best = mine.find(recipe);
         bool const taught = recipe[0] == 's';
-        Send(p, "DISH\t" + recipe + "\t" + std::to_string(entry) + "\t" + std::to_string(best == mine.end() ? uint32(SIMPLE) : uint32(best->second)) + "\t" + (taught ? "T" : "F") + "\t" + main + "\t" +
+        Send(p, "DISH\t" + recipe + "\t" + std::to_string(entry) + "\t" + std::to_string(uint32(QualityOf(recipe))) + "\t" + (taught ? "T" : "F") + "\t" + main + "\t" +
             Plain(t->Name1) + "\t" + (taught ? std::string() : g_found[recipe].by) + "\t" + parts);
     }
 
-    void Remember(Player* p, std::string const& recipe, uint8 grade)
+    void Remember(Player* p, std::string const& recipe)
     {
-        uint8& best = g_known[p->GetGUID().GetCounter()][recipe];
-        if (grade > best)
+        uint8& known = g_known[p->GetGUID().GetCounter()][recipe];
+        if (!known)
         {
-            best = grade;
-            CharacterDatabase.Execute("REPLACE INTO `hearthcraft_known` (`guid`, `recipe`, `grade`) VALUES ({}, '{}', {})", p->GetGUID().GetCounter(), Sql(recipe), uint32(grade));
+            known = QualityOf(recipe);
+            CharacterDatabase.Execute("REPLACE INTO `hearthcraft_known` (`guid`, `recipe`, `grade`) VALUES ({}, '{}', {})", p->GetGUID().GetCounter(), Sql(recipe), uint32(known));
         }
         SendDish(p, recipe);
     }
 
-    // ---- a round at the fire ----------------------------------------------------------------------------------------
+    // ---- a pot on the fire ------------------------------------------------------------------------------------------
 
     // ---- dishes as ingredients ---------------------------------------------------------------------------------------
 
-    // A dish counts as itself however well it was cooked: recipes name the simple one.
+    // A dish counts as itself: older ones may be there in several qualities, recipes name the one the recipe makes now.
     uint32 BaseOf(uint32 item)
     {
         if (!Ours(item))
@@ -504,12 +507,18 @@ namespace
             if (it == g_dishes.end() || it->second.dead)
                 return 0;
             recipe = it->second.recipe;
-            if (recipe[0] != 's')
-                for (auto const& [entry, d] : g_dishes)     // also of a recipe nobody knows any more
-                    if (d.grade == SIMPLE && !d.dead && d.recipe == recipe)
-                        return entry;
+            if (recipe[0] != 's' && !g_found.count(recipe))
+            {
+                // of a recipe nobody knows any more: the plainest there is
+                uint32 least = item;
+                uint8 grade = it->second.grade;
+                for (auto const& [entry, d] : g_dishes)
+                    if (!d.dead && d.recipe == recipe && (d.grade < grade || (d.grade == grade && entry < least)))
+                        least = entry, grade = d.grade;
+                return least;
+            }
         }
-        return DishOf(recipe, SIMPLE);
+        return DishOf(recipe);
     }
 
     // The simple dish first, then the better ones: the good food is the last to go into the pot.
@@ -577,7 +586,7 @@ namespace
             ++sum[x];
         }
         if (g_found.count(key))
-            return { DishOf(key, SIMPLE), 1 };
+            return { DishOf(key), 1 };
         for (Taught const& t : g_taught)
             if (std::map<uint32, uint32>(t.need.begin(), t.need.end()) == sum)
                 return { t.product, t.count };
@@ -592,18 +601,42 @@ namespace
         std::string recipe;                    // empty until the model has answered, for a mixture nobody tried
         std::string mixture;                   // its key
         std::map<uint32, uint32> need;         // for all portions
-        uint32 portions = 1, seconds = 0;
+        uint32 portions = 1;
+        std::chrono::steady_clock::time_point ready;   // it simmers so long at least
         time_t begun = 0;
+        uint8 quality = SIMPLE;                // what an invention will be
         // an invention under way
         uint32 job = 0, tries = 0;
         time_t asked = 0;
         std::string prompt;
         std::vector<ItemTemplate const*> looks;
         std::vector<Meal const*> effects;
-        bool nonsense = false;
-        int32 served = -1;                     // the grade, once the pot is off the fire
+        bool nonsense = false, burnt = false;
     };
     std::unordered_map<uint32, Round> g_rounds;   // by hero; world thread
+    std::set<std::pair<uint32, std::string>> g_failed;   // who burnt which new mixture: the next try works
+
+    char const* QualityWord(uint8 q)
+    {
+        static char const* const words[] = { "ruined", "plain", "good", "rare", "exquisite", "legendary" };
+        return words[std::min<uint8>(q, LEGENDARY)];
+    }
+
+    // How good an invention turns out. More things and better things in the pot help; most dishes are food, no more.
+    uint8 RollQuality(std::vector<uint32> const& parts)
+    {
+        uint32 best = ITEM_QUALITY_NORMAL;
+        for (uint32 x : parts)
+            if (ItemTemplate const* t = sObjectMgr->GetItemTemplate(x))
+                best = std::clamp<uint32>(t->Quality, best, ITEM_QUALITY_LEGENDARY);
+        float const n = float(std::set<uint32>(parts.begin(), parts.end()).size()) - 1.0f, luck = g.luck / 100.0f * (1.0f + 0.5f * float(best - ITEM_QUALITY_NORMAL));
+        // of a thousand
+        float const legend = (3.0f + 4.0f * n) * luck, epic = (20.0f + 15.0f * n) * luck, rare = (90.0f + 40.0f * n) * luck, good = (330.0f + 60.0f * n) * luck;
+        float const roll = float(Rand(0, 999));
+        uint8 const q = roll < legend ? LEGENDARY : roll < legend + epic ? EPIC : roll < legend + epic + rare ? RARE : roll < legend + epic + rare + good ? FINE : SIMPLE;
+        // a splendid dish that goes back into the pot does not become a poor one
+        return std::max<uint8>(q, uint8(best - 1));
+    }
     uint32 g_jobId = 0;
 
     struct Answer { uint32 hero, job; bool ok; std::string text; };
@@ -667,6 +700,7 @@ namespace
         static char const* const moods[] = { "hearty", "sly", "funny", "homesick", "wondrous", "tender", "gloomy", "absurd", "festive", "boastful", "suspicious", "plain" };
         std::ostringstream o;
         o << "You are the storyteller of a World of Warcraft realm. " << p->GetName() << " stands at a stone hearth and cooks something in one pot that nobody ever cooked before. You name the dish. "
+             "It turns out " << QualityWord(r.quality) << (r.quality >= EPIC ? ": a dish people travel for, and its name and its line may show it. " : r.quality <= SIMPLE ? ": honest everyday food. " : ". ") <<
              "It leans towards the " << moods[Rand(0, uint32(std::size(moods)) - 1)] << ".\n\nInto the pot went:\n";
         bool again = false;
         for (uint32 x : parts)
@@ -724,8 +758,7 @@ namespace
     {
         uint32 const me = p->GetGUID().GetCounter();
         if (!g.cooking) return Fail(p, "The hearth is cold on this realm.");
-        if (auto it = g_rounds.find(me); it != g_rounds.end() && it->second.served >= 0) return Fail(p, "The last pot is still simmering.");
-        g_rounds.erase(me);
+        if (g_rounds.count(me)) return Fail(p, "The last pot is still simmering.");
         if (!p->HasSkill(COOKING)) return Fail(p, "You have never learned to cook. A cooking trainer will show you.");
         if (p->IsInCombat() || !p->IsAlive()) return Fail(p, "Not in the middle of a fight.");
         if (p->IsMounted() || p->IsInFlight()) return Fail(p, "Not from the saddle.");
@@ -764,20 +797,23 @@ namespace
         {
             if (g_found.count(r.mixture))
                 r.recipe = r.mixture;          // somebody was quicker: the same comes of it
+            else if (Rand(1, 100) <= g.fail && g_failed.emplace(me, r.mixture).second)
+                r.burnt = true;                // what nobody has cooked yet may burn the first time
             else
             {
                 uint32 const minute = uint32(r.begun / 60);
                 if (g_minute[me] != minute) { g_minute[me] = minute; g_asks[me] = 0; }
                 if (++g_asks[me] > g.perMinute) return Fail(p, "Let the hearth breathe for a moment.");
                 r.job = ++g_jobId;
+                r.quality = RollQuality(PartsOf(r.mixture));
                 Compose(p, r);
                 if (r.effects.empty() || r.looks.empty() || !AskModel(me, r))
                     return Fail(p, "No idea comes to you just now. Try again in a while; learned recipes always work.");
             }
         }
-        size_t const kinds = recipe == "-" ? things.size() : std::min<size_t>(MAX_IN, NeedOf(recipe).size());
-        r.seconds = g.base + g.perThing * uint32(kinds) + g.perPortion * (r.portions - 1);
-        Send(p, "COOKING\t" + std::to_string(r.seconds) + "\t" + std::to_string(r.portions));
+        float const seconds = g.simmer + g.perPortion * float(r.portions - 1);
+        r.ready = std::chrono::steady_clock::now() + std::chrono::milliseconds(uint32(seconds * 1000.0f));
+        Send(p, "COOKING\t" + std::to_string(uint32(std::ceil(seconds))) + "\t" + std::to_string(r.portions) + "\t" + (r.job || r.burnt ? "1" : "0") + "\t" + (r.burnt ? "1" : "0"));
         p->SetEmoteState(EMOTE_STATE_USE_STANDING);
         g_rounds[me] = std::move(r);
     }
@@ -818,86 +854,28 @@ namespace
         for (auto const& [item, count] : r.need)
             TakeFrom(p, item, count);
 
-        uint8 const grade = uint8(std::clamp<int32>(r.served, BURNT, MASTERFUL));
-        if (r.nonsense || r.recipe.empty())
+        if (r.burnt || r.nonsense || r.recipe.empty())
         {
             Give(p, MUSH, 1, false);
-            Send(p, "DONE\t" + std::to_string(MUSH) + "\t1\t0\t0\t0\tNobody will ever call this food.");
+            Send(p, "DONE\t" + std::to_string(MUSH) + "\t1\t0\t0\t" + (r.burnt ? "A new dish can fail the first time. Try it again." : "Nobody will ever call this food."));
             return;
         }
         bool const taught = r.recipe[0] == 's';
         Taught const* t = taught ? &g_taught[g_bySpell[uint32(std::strtoul(r.recipe.c_str() + 1, nullptr, 10))]] : nullptr;
-        uint32 const each = t ? t->count : 1;
-        uint32 const plain = DishOf(r.recipe, SIMPLE);
-        if (grade == BURNT)
-        {
-            uint32 const saved = r.portions * g.saved / 100;
-            Give(p, MUSH, r.portions - saved, false);
-            Give(p, plain, saved * each, false);
-            Send(p, "DONE\t" + std::to_string(MUSH) + "\t" + std::to_string(r.portions - saved) + "\t0\t" + std::to_string(saved * each) + "\t0\t");
-            return;
-        }
-        uint32 entry = DishOf(r.recipe, grade);
-        std::string word;
-        if (entry != plain && p->HasQuestForItem(plain))
-        {
-            entry = plain;                     // whoever waits for this dish knows only the plain one
-            word = "Somebody waits for exactly this dish, so you kept it plain.";
-        }
+        uint32 const count = r.portions * (t ? t->count : 1), entry = DishOf(r.recipe);
+        uint8 const quality = QualityOf(r.recipe);
         bool const fresh = !taught && !g_known[p->GetGUID().GetCounter()].count(r.recipe);
-        Give(p, entry, r.portions * each, true);
+        Give(p, entry, count, true);
         if (t)
             for (uint32 i = 0; i < r.portions; ++i)
                 p->UpdateCraftSkill(t->spell);
         else if (fresh)
             p->UpdateSkillPro(COOKING, 1000, 1);   // for the discovery; cooking it again teaches nothing
         ItemTemplate const* x = sObjectMgr->GetItemTemplate(entry);
-        Send(p, "DONE\t" + std::to_string(entry) + "\t" + std::to_string(r.portions * each) + "\t" + std::to_string(grade) + "\t0\t" + (fresh ? "1" : "0") + "\t" + word);
-        Remember(p, r.recipe, grade);
+        Send(p, "DONE\t" + std::to_string(entry) + "\t" + std::to_string(count) + "\t" + std::to_string(uint32(quality)) + "\t" + (fresh ? "1" : "0") + "\t");
+        Remember(p, r.recipe);
         if (fresh && x && g_found[r.recipe].finder == p->GetGUID().GetCounter())
-            CoaChatBridge::Record(p, 0, p->GetName() + " cooked " + x->Name1 + ", a dish nobody had ever made.", 4);
-    }
-
-    // SERVE <grade>: the window says how it went
-    void Serve(Player* p, uint32 grade)
-    {
-        uint32 const me = p->GetGUID().GetCounter();
-        auto it = g_rounds.find(me);
-        if (it == g_rounds.end() || it->second.served >= 0)
-            return;
-        Round& r = it->second;
-        // nobody is done in a third of the time it takes
-        if (grade > SIMPLE && GameTime::GetGameTime().count() - r.begun < time_t(r.seconds / 3))
-            grade = SIMPLE;
-        r.served = int32(std::min<uint32>(grade, MASTERFUL));
-        if (r.job && r.recipe.empty() && !r.nonsense && r.served != BURNT)
-        {
-            Send(p, "WAIT");                   // the model is still thinking
-            return;
-        }
-        Round const done = std::move(r);
-        g_rounds.erase(it);
-        if (done.job && done.served == BURNT && done.recipe.empty() && !done.nonsense)
-        {
-            Round lost = done;
-            lost.nonsense = true;
-            return Finish(p, lost);
-        }
-        Finish(p, done);
-    }
-
-    // LEAVE <1 if something was in the pot already>: the window was closed
-    void Abandon(Player* p, bool inside)
-    {
-        auto it = g_rounds.find(p->GetGUID().GetCounter());
-        if (it == g_rounds.end() || it->second.served >= 0)
-            return;
-        if (inside && !p->IsInCombat() && p->IsAlive())
-            return Serve(p, BURNT);
-        g_rounds.erase(it);
-        StandUp(p);
-        if (inside)
-            Say(p, "You leave the pot to defend yourself. Nothing was lost.");
+            CoaChatBridge::Record(p, 0, p->GetName() + " cooked " + x->Name1 + ", " + (quality >= EPIC ? "a splendid dish" : "a dish") + " nobody had ever made.", quality >= LEGENDARY ? 8 : quality >= EPIC ? 6 : 4);
     }
 
     void Answered(Answer const& a)
@@ -927,29 +905,22 @@ namespace
             r.nonsense = true;
         else if (g_found.count(r.mixture))
             r.recipe = r.mixture;              // another cook was quicker
-        else if (r.served != BURNT)
+        else
         {
             uint32 const look = uint32(std::strtoul(JsonField(a.text, "look").c_str(), nullptr, 10)), effect = uint32(std::strtoul(JsonField(a.text, "effect").c_str(), nullptr, 10));
             Found f;
             f.donor = r.effects[effect && effect <= r.effects.size() ? effect - 1 : 0]->item->ItemId;
             f.look = r.looks[look && look <= r.looks.size() ? look - 1 : 0]->ItemId;
+            f.quality = r.quality;
             f.finder = a.hero;
             f.by = p ? p->GetName() : "";
             f.name = name;
             f.line = line;
-            // not in anybody's book yet: that takes a round that did not burn
-            CharacterDatabase.Execute("REPLACE INTO `hearthcraft_recipe` (`recipe`, `donor`, `look`, `finder`, `finder_name`, `name`, `line`) VALUES ('{}', {}, {}, {}, '{}', '{}', '{}')",
-                Sql(r.mixture), f.donor, f.look, f.finder, Sql(f.by), Sql(f.name), Sql(f.line));
+            CharacterDatabase.Execute("REPLACE INTO `hearthcraft_recipe` (`recipe`, `donor`, `look`, `quality`, `finder`, `finder_name`, `name`, `line`) VALUES ('{}', {}, {}, {}, {}, '{}', '{}', '{}')",
+                Sql(r.mixture), f.donor, f.look, uint32(f.quality), f.finder, Sql(f.by), Sql(f.name), Sql(f.line));
             g_found[r.mixture] = f;
             r.recipe = r.mixture;
-        }
-        if (r.served >= 0)
-        {
-            Round const done = std::move(r);
-            g_rounds.erase(it);
-            if (p)
-                Finish(p, done);
-        }
+        }                                      // Work takes it off the fire
     }
 
     // ---- eating -------------------------------------------------------------------------------------------------
@@ -1004,8 +975,7 @@ namespace
         in >> what;
         if (what == "HELLO")
         {
-            Send(p, std::string("HELLO\t") + (g.cooking ? "1" : "0") + "\t" + (p->HasSkill(COOKING) ? "1" : "0") + "\t" + (g.invent ? "1" : "0") + "\t" + std::to_string(g.base) + "\t" +
-                std::to_string(g.perThing) + "\t" + std::to_string(g.perPortion) + "\t" + std::to_string(g.portions));
+            Send(p, std::string("HELLO\t") + (g.cooking ? "1" : "0") + "\t" + (p->HasSkill(COOKING) ? "1" : "0") + "\t" + (g.invent ? "1" : "0") + "\t" + std::to_string(g.portions));
             std::string list;
             for (uint32 x : g_ingredients)
             {
@@ -1069,28 +1039,6 @@ namespace
                 things.push_back(x);
             Begin(p, recipe, portions, things);
         }
-        else if (what == "SERVE")
-        {
-            uint32 grade = SIMPLE;
-            in >> grade;
-            Serve(p, grade);
-        }
-        else if (what == "FLEE")
-        {
-            // attacked in the middle of it: the window knew before the realm's flag was set
-            if (auto it = g_rounds.find(p->GetGUID().GetCounter()); it != g_rounds.end() && it->second.served < 0)
-            {
-                g_rounds.erase(it);
-                StandUp(p);
-                Say(p, "You leave the pot to defend yourself. Nothing was lost.");
-            }
-        }
-        else if (what == "LEAVE")
-        {
-            uint32 inside = 0;
-            in >> inside;
-            Abandon(p, inside != 0);
-        }
     }
 
     // A game master takes a dish back (0: every invention): the recipe is open again, copies are gone at the next start.
@@ -1152,20 +1100,28 @@ namespace
         for (Answer const& a : answers)
             Answered(a);
         time_t const now = GameTime::GetGameTime().count();
+        auto const clock = std::chrono::steady_clock::now();
         for (auto it = g_rounds.begin(); it != g_rounds.end();)
         {
             Round const& r = it->second;
             Player* p = ObjectAccessor::FindPlayerByLowGUID(it->first);
-            bool const mute = r.job && r.recipe.empty() && !r.nonsense && now > r.asked + time_t(g.waitSeconds);
-            if (p && !mute && now < r.begun + time_t(r.seconds * 4 + 300))
+            bool const thinking = r.job && r.recipe.empty() && !r.nonsense, mute = thinking && now > r.asked + time_t(g.waitSeconds);
+            if (p && !mute && (thinking || clock < r.ready))
             {
                 ++it;
+                continue;
+            }
+            if (p && !mute)
+            {
+                Round const done = std::move(it->second);
+                it = g_rounds.erase(it);
+                Finish(p, done);
                 continue;
             }
             if (p)
             {
                 StandUp(p);
-                Fail(p, mute ? "Nothing comes to mind that this could be. Nothing was lost; try again." : "The fire has gone out. Nothing was lost.");
+                Fail(p, "Nothing comes to mind that this could be. Nothing was lost; try again.");
             }
             it = g_rounds.erase(it);
         }
@@ -1198,12 +1154,12 @@ namespace
                 if (!d.recipe.empty())
                     g_dishes.emplace(entry, std::move(d));
             } while (r->NextRow());
-        if (QueryResult r = CharacterDatabase.Query("SELECT `recipe`, `donor`, `look`, `finder`, `finder_name`, `name`, `line` FROM `hearthcraft_recipe`"))
+        if (QueryResult r = CharacterDatabase.Query("SELECT `recipe`, `donor`, `look`, `finder`, `finder_name`, `name`, `line`, `quality` FROM `hearthcraft_recipe`"))
             do
             {
                 Field* f = r->Fetch();
                 Found& x = g_found[f[0].Get<std::string>()];
-                x.donor = f[1].Get<uint32>(); x.look = f[2].Get<uint32>(); x.finder = f[3].Get<uint32>(); x.by = f[4].Get<std::string>(); x.name = f[5].Get<std::string>(); x.line = f[6].Get<std::string>();
+                x.donor = f[1].Get<uint32>(); x.look = f[2].Get<uint32>(); x.finder = f[3].Get<uint32>(); x.by = f[4].Get<std::string>(); x.name = f[5].Get<std::string>(); x.line = f[6].Get<std::string>(); x.quality = std::clamp<uint8>(f[7].Get<uint8>(), SIMPLE, LEGENDARY);
             } while (r->NextRow());
         if (QueryResult r = CharacterDatabase.Query("SELECT `guid`, `recipe`, `grade` FROM `hearthcraft_known`"))
             do g_known[(*r)[0].Get<uint32>()][(*r)[1].Get<std::string>()] = (*r)[2].Get<uint8>(); while (r->NextRow());
@@ -1237,14 +1193,16 @@ public:
         g.cooking = g.on && sConfigMgr->GetOption<bool>("Hearthcraft.Cooking", true);
         g.needFire = sConfigMgr->GetOption<bool>("Hearthcraft.Cooking.NeedFire", false);
         g.invent = sConfigMgr->GetOption<bool>("Hearthcraft.Experiments", true);
-        g.base = std::clamp<uint32>(sConfigMgr->GetOption<uint32>("Hearthcraft.Time.Base", 10), 5, 120);
-        g.perThing = std::min<uint32>(sConfigMgr->GetOption<uint32>("Hearthcraft.Time.Ingredient", 3), 60);
-        g.perPortion = std::min<uint32>(sConfigMgr->GetOption<uint32>("Hearthcraft.Time.Portion", 1), 30);
+        g.simmer = std::clamp(sConfigMgr->GetOption<float>("Hearthcraft.Simmer", 4.0f), 2.0f, 120.0f);
+        g.perPortion = std::clamp(sConfigMgr->GetOption<float>("Hearthcraft.Simmer.Portion", 0.5f), 0.0f, 30.0f);
         g.portions = std::clamp<uint32>(sConfigMgr->GetOption<uint32>("Hearthcraft.Portions", 20), 1, 100);
-        g.fine = std::min<uint32>(sConfigMgr->GetOption<uint32>("Hearthcraft.Fine", 25), 500);
-        g.masterful = std::min<uint32>(sConfigMgr->GetOption<uint32>("Hearthcraft.Masterful", 50), 500);
-        g.longer = std::clamp<uint32>(sConfigMgr->GetOption<uint32>("Hearthcraft.Masterful.Duration", 2), 1, 10);
-        g.saved = std::min<uint32>(sConfigMgr->GetOption<uint32>("Hearthcraft.Burnt.Saved", 50), 100);
+        g.fail = std::min<uint32>(sConfigMgr->GetOption<uint32>("Hearthcraft.New.Fail", 20), 100);
+        g.luck = std::min<uint32>(sConfigMgr->GetOption<uint32>("Hearthcraft.New.Luck", 100), 1000);
+        g.more[FINE] = std::min<uint32>(sConfigMgr->GetOption<uint32>("Hearthcraft.Uncommon", 20), 500);
+        g.more[RARE] = std::min<uint32>(sConfigMgr->GetOption<uint32>("Hearthcraft.Rare", 45), 500);
+        g.more[EPIC] = std::min<uint32>(sConfigMgr->GetOption<uint32>("Hearthcraft.Epic", 75), 500);
+        g.more[LEGENDARY] = std::min<uint32>(sConfigMgr->GetOption<uint32>("Hearthcraft.Legendary", 110), 500);
+        g.longer = std::clamp<uint32>(sConfigMgr->GetOption<uint32>("Hearthcraft.Epic.Duration", 2), 1, 10);
         g.perMinute = sConfigMgr->GetOption<uint32>("Hearthcraft.PerMinute", 6);
         g.tone = sConfigMgr->GetOption<std::string>("Hearthcraft.Tone", "a warm, homely voice with a dry joke now and then");
     }
@@ -1333,7 +1291,7 @@ public:
         }
         uint8 const grade = GradeOfAura(e->GetBase()->GetOwner()->ToUnit(), e->GetSpellInfo());
         if (grade > SIMPLE)
-            amount = int32(std::ceil(amount * (1.0f + float(grade == MASTERFUL ? g.masterful : g.fine) / 100.0f)));
+            amount = int32(std::ceil(amount * (1.0f + float(g.more[std::min<uint8>(grade, LEGENDARY)]) / 100.0f)));
     }
 
     void OnAuraApply(Unit* unit, Aura* aura) override
@@ -1343,10 +1301,10 @@ public:
         {
             std::lock_guard<std::mutex> lock(g_mealLock);
             auto it = g_eating.find(unit->GetGUID());
-            if (it == g_eating.end() || it->second.grade != MASTERFUL || it->second.spell == aura->GetId())
+            if (it == g_eating.end() || it->second.grade < EPIC || it->second.spell == aura->GetId())
                 return;                        // the meal itself takes as long as any
         }
-        if (GradeOfAura(unit, aura->GetSpellInfo()) != MASTERFUL)
+        if (GradeOfAura(unit, aura->GetSpellInfo()) < EPIC)
             return;
         int32 const time = aura->GetSpellInfo()->GetMaxDuration() * int32(g.longer);
         aura->SetMaxDuration(time);
@@ -1406,7 +1364,7 @@ public:
                 std::string low = d.name;
                 std::transform(low.begin(), low.end(), low.begin(), [](unsigned char c) { return char(std::tolower(c)); });
                 if (!d.dead && low.find(want) != std::string::npos)
-                    hits.emplace_back(entry, d.name + (d.grade == MASTERFUL ? " (masterful)" : d.grade == FINE ? " (fine)" : ""));
+                    hits.emplace_back(entry, d.name + (d.grade > SIMPLE ? std::string(" (") + QualityWord(d.grade) + ")" : ""));
             }
         }
         std::sort(hits.rbegin(), hits.rend());

@@ -128,7 +128,7 @@ local function More(r, parent)
   return "+ " .. table.concat(out, " + ")
 end
 
-local COLOR = { "|cffffffff", "|cff4be36a", "|cffc77dff" }
+local function Color(q) local _, _, _, c = GetItemQualityColor(q) return c and (c:sub(1, 2) == "|c" and c or "|c" .. c) or "|cffffffff" end
 local rows = {}
 local function Draw()
   local from = FauxScrollFrame_GetOffset(scroll)
@@ -143,7 +143,7 @@ local function Draw()
       if l.recipe then
         local r = l.recipe
         row.icon:SetTexture(GetItemIcon(r.entry) or "Interface\\Icons\\INV_Misc_QuestionMark")
-        row.text:SetText((COLOR[r.best] or COLOR[1]) .. r.name .. "|r |cffd8c39a" .. (l.parent and More(r, l.parent) or r.text) .. "|r")
+        row.text:SetText(Color(r.quality) .. r.name .. "|r |cffd8c39a" .. (l.parent and More(r, l.parent) or r.text) .. "|r")
       else
         row.icon:SetTexture(l.shut and "Interface\\Buttons\\UI-PlusButton-Up" or "Interface\\Buttons\\UI-MinusButton-Up")
         row.text:SetText("|cffffdf8e" .. l.label .. "|r")
@@ -197,7 +197,6 @@ for i = 1, ROWS do
       local have = H.Count(x.id)
       GameTooltip:AddLine(x.count .. " x " .. x.name .. " (" .. have .. ")", have >= x.count and 0.85 or 1, have >= x.count and 0.76 or 0.4, have >= x.count and 0.6 or 0.3)
     end
-    if r.best > 1 then GameTooltip:AddLine(r.best == 3 and "You have cooked it masterfully." or "You have cooked it finely.", 0.8, 0.7, 1) end
     if r.by ~= "" then GameTooltip:AddLine("First cooked by " .. r.by, 1, 0.6, 0.25) end
     GameTooltip:AddLine("Click to cook it. Shift-click to link it.", 0.7, 0.7, 0.7)
     GameTooltip:Show()
@@ -208,8 +207,8 @@ end
 
 -- the realm sends the whole book when the window opens, and single dishes as they change
 function H.on.CLEAR() coming = {} end
-function H.on.DISH(key, entry, best, from, main, name, by, list)
-  local r = { key = key, entry = tonumber(entry), best = tonumber(best) or 1, taught = from == "T", main = main, name = name, by = by or "", parts = {} }
+function H.on.DISH(key, entry, quality, from, main, name, by, list)
+  local r = { key = key, entry = tonumber(entry), quality = tonumber(quality) or 1, taught = from == "T", main = main, name = name, by = by or "", parts = {} }
   local names = {}
   for id, count, what in (list or ""):gmatch("(%d+):(%d+):([^;]*)") do
     -- an own dish may take the same thing twice; a trainer's says how many
@@ -233,12 +232,17 @@ function H.on.READY()
   if b:IsShown() then Fresh() end
   if H.frame:IsShown() then H.Redraw() end
 end
-function H.ToggleBook() if b:IsShown() then b:Hide() else b:Show() Fresh() end PlaySound("igSpellBookOpen") end
+function H.ShowBook() b:Show() Fresh() end
+function H.ToggleBook()
+  HearthcraftDB = HearthcraftDB or {}
+  if b:IsShown() then b:Hide() HearthcraftDB.nobook = true else H.ShowBook() HearthcraftDB.nobook = nil end
+  PlaySound("igSpellBookOpen")
+end
 
 -- the same book in the window as at the reliquary, and the same question mark
 local tab = CreateFrame("Button", nil, H.layer[6])
 tab:SetSize(34, 34)
-H.At(tab, 692, 779)
+H.At(tab, 712, 395)
 tab:SetNormalTexture("Interface\\Icons\\INV_Misc_Book_09")
 tab:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
 tab:SetScript("OnClick", H.ToggleBook)
@@ -246,10 +250,26 @@ tab:SetScript("OnEnter", function(self) GameTooltip:SetOwner(self, "ANCHOR_RIGHT
 tab:SetScript("OnLeave", function() GameTooltip:Hide() end)
 local ask = CreateFrame("Button", nil, H.layer[6])
 ask:SetSize(24, 24)
-H.At(ask, 122, 779)
+H.At(ask, 102, 395)
 ask:SetNormalTexture("Interface\\GossipFrame\\ActiveQuestIcon")
 ask:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
-ask:SetScript("OnClick", function() SlashCmdList.HEARTHCRAFT("help") end)
-ask:SetScript("OnEnter", function(self) GameTooltip:SetOwner(self, "ANCHOR_RIGHT") GameTooltip:AddLine("How does this work?") GameTooltip:AddLine("Explains the next round step by step.", 1, 1, 1) GameTooltip:Show() end)
+ask:SetScript("OnEnter", function(self)
+  GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+  GameTooltip:AddLine("How does this work?")
+  GameTooltip:AddLine("Lay one to four things into the places above the pot and press Prepare. Order makes no difference.", 1, 1, 1, true)
+  GameTooltip:AddLine("What a trainer taught you is in the cookbook. Anything else you lay in becomes a dish of your own, and it is written down there, too.", 1, 1, 1, true)
+  GameTooltip:AddLine("The colour of a new dish is found out once and stays. More and better ingredients help.", 1, 0.82, 0, true)
+  GameTooltip:AddLine("A new dish may burn at the first try. What you know never fails.", 1, 0.82, 0, true)
+  GameTooltip:Show()
+end)
 ask:SetScript("OnLeave", function() GameTooltip:Hide() end)
+-- whoever likes the game's own window better
+local plain = CreateFrame("Button", nil, H.layer[6])
+plain:SetSize(26, 26)
+H.At(plain, 712, 462)
+plain:SetNormalTexture("Interface\\Icons\\INV_Misc_Note_01")
+plain:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
+plain:SetScript("OnClick", function() H.Standard() end)
+plain:SetScript("OnEnter", function(self) GameTooltip:SetOwner(self, "ANCHOR_RIGHT") GameTooltip:AddLine("Standard view") GameTooltip:AddLine("Cooking opens the game's own window from now on. A button there leads back.", 1, 1, 1, true) GameTooltip:Show() end)
+plain:SetScript("OnLeave", function() GameTooltip:Hide() end)
 H.Lines = function() Build() return lines end   -- for the tests
