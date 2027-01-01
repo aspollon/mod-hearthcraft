@@ -22,7 +22,8 @@ burns, half of it can be saved.
 
 **New dishes.** One to four cooking ingredients that no recipe knows: a language model says what comes of them. The same
 mixture gives the same dish for everyone on the realm. It goes into the cook's book with the name of who found it, and the
-first time teaches a point of skill. Only things the game's own cooking recipes ask for are ingredients.
+first time teaches a point of skill. An ingredient is whatever the game's own cooking recipes ask for, raw meat, and
+everything one can eat or drink, except what a mage conjured.
 
 **Dishes as ingredients.** What came out of a pot may go back into one: a stew with something added becomes a new dish of
 its own, and that one may be cooked further, too. In the cookbook such a recipe hangs below the dish it grew out of. A dish

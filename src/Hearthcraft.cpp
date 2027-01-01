@@ -248,6 +248,7 @@ namespace
     std::vector<Taught> g_taught;
     std::unordered_map<uint32, size_t> g_bySpell;
     std::set<uint32> g_ingredients;            // whatever any cooking recipe asks for, and what a cook made of it
+    std::unordered_set<uint32> g_edible;       // and everything else one can eat or drink; the window asks for what is in the bags
 
     struct Meal { ItemTemplate const* item; std::string does; };
     std::vector<Meal> g_meals;                 // real food whose effect a new dish may have
@@ -294,6 +295,23 @@ namespace
         return s;
     }
 
+    // Food, drink, and raw meat. What a mage conjures costs nothing, so nothing comes of it.
+    bool Edible(ItemTemplate const* t)
+    {
+        if (t->HasFlag(ITEM_FLAG_CONJURED) || t->StartQuest || t->Bonding == BIND_QUEST_ITEM || t->Bonding == BIND_QUEST_ITEM1 || t->ItemId == MUSH)
+            return false;
+        if (t->Class == ITEM_CLASS_TRADE_GOODS)
+            return t->SubClass == ITEM_SUBCLASS_MEAT;
+        if (t->Class != ITEM_CLASS_CONSUMABLE || t->SubClass != ITEM_SUBCLASS_FOOD)
+            return false;
+        for (auto const& x : t->Spells)
+            if (SpellInfo const* s = x.SpellId > 0 && x.SpellTrigger == ITEM_SPELLTRIGGER_ON_USE ? sSpellMgr->GetSpellInfo(uint32(x.SpellId)) : nullptr)
+                if (s->HasAura(SPELL_AURA_MOD_REGEN) || s->HasAura(SPELL_AURA_MOD_POWER_REGEN) || s->HasAura(SPELL_AURA_OBS_MOD_HEALTH) ||
+                    s->HasAura(SPELL_AURA_OBS_MOD_POWER) || s->HasEffect(SPELL_EFFECT_INEBRIATE))
+                    return true;
+        return false;
+    }
+
     void Index()
     {
         std::unordered_set<uint32> seen;
@@ -328,6 +346,8 @@ namespace
         }
         for (auto const& [id, t] : *sObjectMgr->GetItemTemplateStore())
         {
+            if (!Ours(id) && Edible(&t))
+                g_edible.insert(id);
             if (t.Class != ITEM_CLASS_CONSUMABLE || t.SubClass != ITEM_SUBCLASS_FOOD || !Presentable(&t) || t.RequiredSkill || t.HolidayId || t.Area || t.Map || t.MaxCount ||
                 t.Quality > ITEM_QUALITY_UNCOMMON || t.Quality < ITEM_QUALITY_NORMAL || t.Spells[0].SpellId <= 0 || t.Spells[0].SpellTrigger != ITEM_SPELLTRIGGER_ON_USE)
                 continue;
@@ -336,7 +356,7 @@ namespace
                 continue;
             g_meals.push_back({ &t, Strengthens(s) });
         }
-        LOG_INFO("server.loading", ">> Hearthcraft: {} cooking recipes, {} ingredients, {} dishes to draw on, {} of its own", g_taught.size(), g_ingredients.size(), g_meals.size(), g_dishes.size());
+        LOG_INFO("server.loading", ">> Hearthcraft: {} cooking recipes, {} ingredients, {} things to eat or drink, {} dishes to draw on, {} of its own", g_taught.size(), g_ingredients.size(), g_edible.size(), g_meals.size(), g_dishes.size());
     }
 
     // ---- recipes --------------------------------------------------------------------------------------------------
@@ -517,7 +537,7 @@ namespace
         return out;
     }
 
-    bool MayGoIn(uint32 base) { return base && (Ours(base) || g_ingredients.count(base)); }
+    bool MayGoIn(uint32 base) { return base && (Ours(base) || g_ingredients.count(base) || g_edible.count(base)); }
 
     // What went into a dish, in words: for the storyteller.
     std::string MadeOf(uint32 dish)
@@ -994,6 +1014,16 @@ namespace
             }
             if (!list.empty())
                 Send(p, "THINGS\t" + list);
+        }
+        else if (what == "FIT")
+        {
+            // which of these may go into a pot; always answered, so the window goes on asking for the rest of the bags
+            std::string list;
+            uint32 x = 0;
+            for (uint32 n = 0; n < 25 && in >> x; ++n)
+                if (!Ours(x) && MayGoIn(x))
+                    list += (list.empty() ? "" : ",") + std::to_string(x);
+            Send(p, "THINGS\t" + list);
         }
         else if (what == "KIN")
         {

@@ -137,7 +137,8 @@ function on.HELLO(open, skilled, invent, base, perThing, perPortion, portions)
   H.base, H.perThing, H.perPortion, H.portions = tonumber(base) or 10, tonumber(perThing) or 3, tonumber(perPortion) or 1, tonumber(portions) or 20
 end
 function on.THINGS(list)
-  for id in list:gmatch("%d+") do H.things[tonumber(id)] = true end
+  for id in (list or ""):gmatch("%d+") do H.things[tonumber(id)] = true end
+  if f:IsShown() and H.S and H.S.mode == "mix" then H.Redraw() end
 end
 
 local ev = CreateFrame("Frame")

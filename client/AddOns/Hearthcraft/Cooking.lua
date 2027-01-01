@@ -163,16 +163,18 @@ shelf:SetScript("OnMouseWheel", function(_, d) bagFrom = Clamp(bagFrom - d, 0, m
 
 local function Bags()
   wipe(bagList)
-  local seen, ask = {}, {}
+  local seen, ask, fit = {}, {}, {}
   for b = 0, 4 do
     for s = 1, GetContainerNumSlots(b) or 0 do
       local link = GetContainerItemLink(b, s)
       local id = link and tonumber(link:match("item:(%d+)"))
       if id and Own(id) and not kin[id] and not asked[id] and #ask < 15 then asked[id] = true tinsert(ask, id) end
+      if id and not Own(id) and not H.things[id] and not asked[id] and #fit < 25 then asked[id] = true tinsert(fit, id) end
       id = id and Base(id)
       if Fits(id) and not seen[id] then seen[id] = true tinsert(bagList, id) end
     end
   end
+  if #fit > 0 then H.Ask("FIT " .. table.concat(fit, " ")) end
   if #ask > 0 then H.Ask("KIN " .. table.concat(ask, " ")) end
   bagFrom = Clamp(bagFrom, 0, max(0, #bagList - 11))
 end
@@ -537,7 +539,7 @@ function Redraw()
     Go(mode == "ask" and "..." or "Light the fire", fine)
     if S.word then H.Say(S.trouble and "|cffff9070" .. S.word .. "|r" or S.word, S.trouble and "" or "One after another they go in. Click a place to take something out.")
     elseif H.skilled == false then H.Say("You have never learned to cook.", "A cooking trainer in any city will show you.")
-    elseif #bagList == 0 then H.Say("No ingredients in your bags.", "Meat, eggs, fish, spices, and dishes somebody cooked before.")
+    elseif #bagList == 0 then H.Say("No ingredients in your bags.", "Anything one can eat or drink, spices, and dishes somebody cooked before.")
     elseif #S.pot == 0 then H.Say("What goes in the pot tonight?", "Choose ingredients below, or a recipe from your cookbook.")
     elseif S.dish then H.Say(S.dish.name, "One after another they go in. Click a place to take something out.")
     elseif not New() then H.Say("This is a finished dish already.", "Add something to it, and it may become something new.")
