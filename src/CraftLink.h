@@ -32,6 +32,14 @@ namespace CraftLink
                 return made;
         return { 0, 0 };
     }
+
+    // A game master's reset: every module that lets a language model make things forgets what it made.
+    using ResetFn = std::function<void()>;
+    inline std::vector<ResetFn>& Resets()
+    {
+        static std::vector<ResetFn> fns;
+        return fns;
+    }
 }
 
 #endif

@@ -35,7 +35,7 @@ there. Shapes, companions and spells come out of the reliquary only.
 | Command | |
 |---|---|
 | `.hearthcraft find <letters>` | dishes by name, the newest first |
-| `.hearthcraft delete <number or link>` | the realm forgets this invented dish; copies are gone at the next start |
-| `.hearthcraft reset confirm` | the realm forgets every invented dish |
+| `.hearthcraft delete <number or link>` | the realm forgets this invented dish and takes every copy |
+| `.hearthcraft reset confirm` | the realm forgets every invented dish and takes every copy |
 
 Do not remove the module while people carry such dishes: the server deletes items it does not know. Switch it off instead.

@@ -65,6 +65,7 @@ namespace
 {
     uint32 constexpr FIRST_ENTRY = 4940000, LAST_ENTRY = 4949999;   // between CoA's scaled items and mod-everember's
     uint32 constexpr MUSH = 9907010;
+    uint32 constexpr PLAIN_DISH = 2681;        // Roasted Boar Meat: lends its look to a dish without one
     uint32 constexpr LAST_CLASSIC = 60000;     // food every client has
     uint32 constexpr COOKING = 185, COOKING_FIRE = 4;   // skill line; SpellFocusObject.dbc
     uint16 constexpr SMSG_PATCH_ITEM_ROW = 0x0932;
@@ -102,6 +103,13 @@ namespace
 
     bool Ours(uint32 entry) { return entry >= FIRST_ENTRY && entry <= LAST_ENTRY; }
 
+    // Some looks have no icon at all: the game would show a question mark.
+    bool HasIcon(uint32 display)
+    {
+        ItemDisplayInfoEntry const* x = display ? sItemDisplayInfoStore.LookupEntry(display) : nullptr;
+        return x && x->inventoryIcon && *x->inventoryIcon;
+    }
+
     std::unique_ptr<ItemTemplate> Build(Dish const& d)
     {
         ItemTemplate const* donor = sObjectMgr->GetItemTemplate(d.donor);
@@ -117,8 +125,11 @@ namespace
         std::string const more = !percent ? "" : "Does " + std::to_string(percent) + "% more than it says" +
             (d.grade >= EPIC && g.longer > 1 ? ", and what it strengthens lasts " + (g.longer == 2 ? std::string("twice") : std::to_string(g.longer) + " times") + " as long." : ".");
         t->Description = d.line + (d.line.empty() || more.empty() ? "" : " ") + more;
-        if (look)
+        if (look && HasIcon(look->DisplayInfoID))
             t->DisplayInfoID = look->DisplayInfoID;
+        else if (!HasIcon(t->DisplayInfoID))
+            if (ItemTemplate const* plain = sObjectMgr->GetItemTemplate(PLAIN_DISH))
+                t->DisplayInfoID = plain->DisplayInfoID;
         t->StartQuest = 0; t->PageText = 0; t->MaxCount = 0; t->Area = 0; t->Map = 0; t->Duration = 0; t->HolidayId = 0;
         t->ItemLimitCategory = 0; t->ScriptId = 0; t->BuyPrice = 0; t->Bonding = NO_BIND;
         t->RequiredReputationFaction = 0; t->RequiredReputationRank = 0;
@@ -257,7 +268,7 @@ namespace
 
     bool Presentable(ItemTemplate const* t)
     {
-        if (t->ItemId > LAST_CLASSIC || !t->DisplayInfoID || t->Name1.size() < 4)
+        if (t->ItemId > LAST_CLASSIC || !HasIcon(t->DisplayInfoID) || t->Name1.size() < 4)
             return false;
         for (char const* bad : { "Test", "TEST", "Monster", "Deprecated", "DEPRECATED", "OLD", "PH]", "[PH", "Unused", "UNUSED", "QA", "DEBUG", "(old", "Conjured", "zz", "DND" })
             if (t->Name1.find(bad) != std::string::npos)
@@ -968,6 +979,22 @@ namespace
     std::vector<Note> g_inbox;
     void Leave(Note n) { std::lock_guard<std::mutex> lock(g_inboxLock); if (g_inbox.size() < 4096) g_inbox.push_back(std::move(n)); }
 
+    void SendBook(Player* p)
+    {
+        Send(p, "CLEAR\t" + std::to_string(p->GetPureSkillValue(COOKING)));
+        for (Taught const& t : g_taught)
+            if (p->HasSpell(t.spell))
+                SendDish(p, "s" + std::to_string(t.spell));
+        std::vector<std::string> own;
+        for (auto const& [key, best] : g_known[p->GetGUID().GetCounter()])
+            if (key[0] != 's')
+                own.push_back(key);
+        for (std::string const& key : own)
+            if (g_found.count(key))
+                SendDish(p, key);
+        Send(p, "READY");
+    }
+
     void Talk(Player* p, std::string const& text)
     {
         std::istringstream in(text);
@@ -1015,20 +1042,7 @@ namespace
                 Send(p, "KIN\t" + list);
         }
         else if (what == "BOOK")
-        {
-            Send(p, "CLEAR\t" + std::to_string(p->GetPureSkillValue(COOKING)));
-            for (Taught const& t : g_taught)
-                if (p->HasSpell(t.spell))
-                    SendDish(p, "s" + std::to_string(t.spell));
-            std::vector<std::string> own;
-            for (auto const& [key, best] : g_known[p->GetGUID().GetCounter()])
-                if (key[0] != 's')
-                    own.push_back(key);
-            for (std::string const& key : own)
-                if (g_found.count(key))
-                    SendDish(p, key);
-            Send(p, "READY");
-        }
+            SendBook(p);
         else if (what == "COOK")
         {
             std::string recipe;
@@ -1041,7 +1055,35 @@ namespace
         }
     }
 
-    // A game master takes a dish back (0: every invention): the recipe is open again, copies are gone at the next start.
+    // What is in the bags and the bank of somebody in the world.
+    void TakeDead(Player* p)
+    {
+        std::vector<Item*> gone;
+        {
+            std::shared_lock lock(g_dishLock);
+            auto one = [&](Item* i)
+            {
+                if (!i || !Ours(i->GetEntry()))
+                    return;
+                if (auto it = g_dishes.find(i->GetEntry()); it != g_dishes.end() && it->second.dead)
+                    gone.push_back(i);
+            };
+            for (uint8 s = EQUIPMENT_SLOT_START; s < BANK_SLOT_BAG_END; ++s)
+            {
+                Item* i = p->GetItemByPos(INVENTORY_SLOT_BAG_0, s);
+                one(i);
+                if (Bag* bag = i ? i->ToBag() : nullptr)
+                    for (uint32 b = 0; b < bag->GetBagSize(); ++b)
+                        one(bag->GetItemByPos(uint8(b)));
+            }
+        }
+        for (Item* i : gone)
+            p->DestroyItem(i->GetBagSlot(), i->GetSlot(), true);
+    }
+
+    // A game master takes a dish back (0: every dish of our own, old ones nobody has a recipe for included): the recipe is
+    // open again, and copies go at once; mail, auctions and guild banks are cleaned at the next start, heroes who are away
+    // lose theirs when they log in.
     uint32 TakeBack(uint32 only)
     {
         std::set<std::string> gone;
@@ -1065,9 +1107,11 @@ namespace
                                 more = gone.insert(key).second;
             }
             for (auto& [entry, d] : g_dishes)
-                if (gone.count(d.recipe))
+                if (!only || gone.count(d.recipe))
                     d.dead = true;
         }
+        if (!only)
+            CharacterDatabase.Execute("UPDATE `hearthcraft_dish` SET `dead` = 1");
         for (std::string const& key : gone)
         {
             g_found.erase(key);
@@ -1076,6 +1120,37 @@ namespace
             CharacterDatabase.Execute("DELETE FROM `hearthcraft_recipe` WHERE `recipe` = '{}'", Sql(key));
             CharacterDatabase.Execute("DELETE FROM `hearthcraft_known` WHERE `recipe` = '{}'", Sql(key));
         }
+        // pots on the fire with something in them, or to come, that is gone now
+        for (auto it = g_rounds.begin(); it != g_rounds.end();)
+        {
+            Round const& r = it->second;
+            bool lost = r.recipe.empty() ? !only : r.recipe[0] != 's' && !g_found.count(r.recipe);
+            {
+                std::shared_lock lock(g_dishLock);
+                for (auto const& [item, count] : r.need)
+                    if (auto d = g_dishes.find(item); d != g_dishes.end() && d->second.dead)
+                        lost = true;
+            }
+            if (!lost)
+            {
+                ++it;
+                continue;
+            }
+            if (Player* p = ObjectAccessor::FindPlayerByLowGUID(it->first))
+            {
+                StandUp(p);
+                Fail(p, "That recipe was just forgotten. Nothing was lost.");
+            }
+            it = g_rounds.erase(it);
+        }
+        g_failed.clear();
+        for (auto const& [guid, p] : ObjectAccessor::GetPlayers())
+            if (p && p->IsInWorld())
+            {
+                TakeDead(p);
+                if (!gone.empty() && Real(p))
+                    SendBook(p);
+            }
         return uint32(gone.size());
     }
 
@@ -1092,7 +1167,7 @@ namespace
                 uint32 const count = TakeBack(n.entry);
                 LOG_INFO("module", "Hearthcraft: {} dishes taken back", count);
                 if (Player* gm = ObjectAccessor::FindPlayer(n.hero))
-                    Say(gm, std::to_string(count) + (count == 1 ? " recipe is" : " recipes are") + " forgotten. What is left of it in bags, mail and auctions is gone at the next start.");
+                    Say(gm, std::to_string(count) + (count == 1 ? " recipe is" : " recipes are") + " forgotten, and every copy is gone. Cooks who are away lose theirs at login; mail, auctions and guild banks are cleaned at the next start.");
             }
             else if (Player* p = ObjectAccessor::FindPlayer(n.hero))
                 Talk(p, n.text);
@@ -1167,6 +1242,7 @@ namespace
 
     void SendOwned(Player* p)
     {
+        SendRow(p, sObjectMgr->GetItemTemplate(MUSH));
         ItemTemplate const* last = nullptr;
         auto one = [&](Item* i) { if (i && NeedsRow(i->GetEntry())) SendRow(p, last = i->GetTemplate()); };
         for (uint8 s = EQUIPMENT_SLOT_START; s < BANK_SLOT_BAG_END; ++s)
@@ -1219,6 +1295,7 @@ public:
     {
         Index();
         CraftLink::Recipes().push_back(KnownDish);
+        CraftLink::Resets().push_back([] { Leave({ Note::TAKE, ObjectGuid::Empty, 0, "" }); });
     }
 
     void OnUpdate(uint32) override
@@ -1231,10 +1308,18 @@ public:
 class HearthcraftPlayer : public PlayerScript
 {
 public:
-    HearthcraftPlayer() : PlayerScript("HearthcraftPlayer", { PLAYERHOOK_ON_LOGIN, PLAYERHOOK_ON_STORE_NEW_ITEM, PLAYERHOOK_ON_BEFORE_SEND_CHAT_MESSAGE }) { }
+    HearthcraftPlayer() : PlayerScript("HearthcraftPlayer", { PLAYERHOOK_ON_LOGIN, PLAYERHOOK_ON_SEND_INITIAL_PACKETS_BEFORE_ADD_TO_MAP, PLAYERHOOK_ON_STORE_NEW_ITEM, PLAYERHOOK_ON_BEFORE_SEND_CHAT_MESSAGE }) { }
+
+    // Before the client makes its first item: bags drawn without these rows show question marks until something moves.
+    void OnPlayerSendInitialPacketsBeforeAddToMap(Player* p, WorldPacket&) override
+    {
+        if (Real(p))
+            SendOwned(p);
+    }
 
     void OnPlayerLogin(Player* p) override
     {
+        TakeDead(p);
         if (Real(p))
             SendOwned(p);
     }
@@ -1391,7 +1476,7 @@ public:
     static bool Reset(ChatHandler* h, Tail text)
     {
         if (std::string(text) != "confirm")
-            h->SendSysMessage("Hearthcraft: this makes the realm forget EVERY dish its cooks invented. If you are sure: .hearthcraft reset confirm");
+            h->SendSysMessage("Hearthcraft: this makes the realm forget EVERY dish its cooks invented and takes it from EVERY hero. If you are sure: .hearthcraft reset confirm");
         else
             Leave({ Note::TAKE, Asker(h), 0, "" });
         return true;
