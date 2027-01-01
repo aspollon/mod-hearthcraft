@@ -656,6 +656,8 @@ namespace
                 again = again || !from.empty();
                 o << "- " << t->Name1 << (from.empty() ? "" : " (a finished dish, made of " + from + ")") << (t->Description.empty() ? "" : ": " + t->Description.substr(0, 100)) << "\n";
             }
+        if (parts.size() == 1)
+            o << "Nothing else went in: the dish is this one thing, simply and well prepared, and its name adds no other ingredient.\n";
         if (again)
             o << "A finished dish went back into the pot. The new one is what becomes of it: one can still tell what it was, and what was added has changed it.\n";
         o << "\n\"look\": which of these existing dishes it looks like, by number. Take one with similar things in it:\n";
@@ -726,7 +728,7 @@ namespace
         else
         {
             if (!g.invent) return Fail(p, "Only learned recipes are cooked on this realm.");
-            if (things.size() < 2 || things.size() > MAX_IN) return Fail(p, "A new dish needs two to four ingredients.");
+            if (things.empty() || things.size() > MAX_IN) return Fail(p, "A new dish needs one to four ingredients.");
             for (uint32& x : things) x = BaseOf(x);
             std::sort(things.begin(), things.end());
             for (uint32 x : things)
@@ -735,6 +737,7 @@ namespace
                 ++r.need[x];
                 r.mixture += (r.mixture.empty() ? "" : "+") + std::to_string(x);
             }
+            if (things.size() == 1 && Ours(things[0])) return Fail(p, "A finished dish needs something added to it.");
         }
         if (!HasAll(p, r.need)) return Fail(p, "You do not have enough of everything.");
         if (recipe == "-")

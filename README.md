@@ -20,7 +20,7 @@ more, a masterful one half again as much, and what it strengthens lasts twice as
 **Known recipes** can be cooked up to twenty at once; that takes a little longer, not twenty times as long. If a whole pot
 burns, half of it can be saved.
 
-**New dishes.** Two to four cooking ingredients that no recipe knows: a language model says what comes of them. The same
+**New dishes.** One to four cooking ingredients that no recipe knows: a language model says what comes of them. The same
 mixture gives the same dish for everyone on the realm. It goes into the cook's book with the name of who found it, and the
 first time teaches a point of skill. Only things the game's own cooking recipes ask for are ingredients.
 

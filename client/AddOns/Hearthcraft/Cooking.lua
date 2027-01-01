@@ -56,6 +56,9 @@ local function Most()
 end
 local function Seconds() return H.base + H.perThing * #S.pot + H.perPortion * (S.n - 1) end
 
+-- an own dish needs one ingredient at least; a finished dish alone needs something added
+local function New() return #S.pot >= 2 or #S.pot == 1 and not Own(S.pot[1]) end
+
 -- ---- the four places --------------------------------------------------------------------------------------------------
 local Redraw
 local places = {}
@@ -82,7 +85,7 @@ for i, x in ipairs(SLOTX) do
       GameTooltip:SetHyperlink("item:" .. S.pot[i])
       if S.mode == "mix" then GameTooltip:AddLine("Click to take it out.", 0.7, 0.7, 0.7) end
     else
-      GameTooltip:AddLine("Choose from the tray below, or Alt-click it in your bags.", 1, 1, 1, true)
+      GameTooltip:AddLine("Choose from the tray below, drag it here, or Alt-click it in your bags. One ingredient is enough, four are the most.", 1, 1, 1, true)
     end
     GameTooltip:Show()
   end)
@@ -100,6 +103,19 @@ local function LayIn(id)
   S.dish, S.n, S.word = Match(), 1, nil
   PlaySound("igMainMenuOptionCheckBoxOn")
   Redraw()
+end
+-- dragged from the bags onto a place
+for _, p in ipairs(places) do
+  local click = p:GetScript("OnClick")
+  local function Drop()
+    local kind, id = GetCursorInfo()
+    if kind ~= "item" then return end
+    ClearCursor()
+    LayIn(id)
+    return true
+  end
+  p:SetScript("OnReceiveDrag", Drop)
+  p:SetScript("OnClick", function(...) if not Drop() then click(...) end end)
 end
 hooksecurefunc("ContainerFrameItemButton_OnModifiedClick", function(self)
   if IsAltKeyDown() and f:IsShown() then
@@ -516,15 +532,16 @@ function Redraw()
     if S.n > 1 then less:Enable() else less:Disable() end
     if S.n < m then more:Enable() most:Enable() else more:Disable() most:Disable() end
     if S.dish then why:SetText(m < 1 and "|cffff8060not enough of it|r" or "portions, " .. Seconds() .. " sec.")
-    elseif #S.pot >= 2 then why:SetText(H.invent and "a new dish, one portion" or "") else why:SetText("") end
-    local fine = mode == "mix" and ((S.dish and m >= 1) or (not S.dish and #S.pot >= 2 and H.invent))
+    elseif New() then why:SetText(H.invent and "a new dish, one portion" or "") else why:SetText("") end
+    local fine = mode == "mix" and ((S.dish and m >= 1) or (not S.dish and New() and H.invent))
     Go(mode == "ask" and "..." or "Light the fire", fine)
     if S.word then H.Say(S.trouble and "|cffff9070" .. S.word .. "|r" or S.word, S.trouble and "" or "One after another they go in. Click a place to take something out.")
     elseif H.skilled == false then H.Say("You have never learned to cook.", "A cooking trainer in any city will show you.")
     elseif #bagList == 0 then H.Say("No ingredients in your bags.", "Meat, eggs, fish, spices, and dishes somebody cooked before.")
     elseif #S.pot == 0 then H.Say("What goes in the pot tonight?", "Choose ingredients below, or a recipe from your cookbook.")
     elseif S.dish then H.Say(S.dish.name, "One after another they go in. Click a place to take something out.")
-    elseif #S.pot == 1 then H.Say("Nobody taught you a dish of only that.", "One to three more, and it may become something new.")
+    elseif not New() then H.Say("This is a finished dish already.", "Add something to it, and it may become something new.")
+    elseif #S.pot == 1 then H.Say("Nobody taught you a dish of only that.", "Light the fire and find out, or add up to three more.")
     else H.Say("Nobody has cooked this before.", "Or nobody told you. Light the fire and find out.") end
   elseif mode == "cook" then
     Go("Off the fire", false)
